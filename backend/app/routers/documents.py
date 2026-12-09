@@ -7,7 +7,13 @@ from ..db import get_db
 from ..models import Document
 from ..schemas import DocumentOut
 from ..services.state_machine import transition_case_status
-from ..services.storage import DOC_TYPES, delete_stored_file, resolve_storage_path, save_upload
+from ..services.storage import (
+    DOC_TYPES,
+    delete_stored_file,
+    resolve_storage_path,
+    sanitize_filename,
+    save_upload,
+)
 from .cases import current_user, get_owned_case, log
 
 router = APIRouter(prefix="/api/cases/{case_id}/documents", tags=["documents"])
@@ -24,29 +30,35 @@ async def upload_document(
     case = get_owned_case(db, case_id, user)
     clean_type = doc_type if doc_type in DOC_TYPES else "other"
     storage_path, mime_type, size_bytes, sha256 = await save_upload(case_id, file)
-
-    doc = Document(
-        case_id=case_id,
-        filename=file.filename or "document",
-        mime_type=mime_type,
-        size_bytes=size_bytes,
-        sha256=sha256,
-        doc_type=clean_type,
-        storage_path=storage_path,
-        status="uploaded",
-    )
-    db.add(doc)
-    db.flush()
-    if case.status in {"CASE_CREATED", "NEEDS_USER_INPUT"}:
-        transition_case_status(db, case, "EVIDENCE_COLLECTION", f"Uploaded {doc.filename}")
-    log(
-        db,
-        case_id,
-        "document_uploaded",
-        f"Uploaded {doc.filename} ({clean_type}, {size_bytes} bytes)",
-        {"document_id": doc.id, "doc_type": clean_type, "sha256": sha256[:12]},
-    )
-    db.commit()
+    committed = False
+    try:
+        doc = Document(
+            case_id=case_id,
+            filename=sanitize_filename(file.filename or "document"),
+            mime_type=mime_type,
+            size_bytes=size_bytes,
+            sha256=sha256,
+            doc_type=clean_type,
+            storage_path=storage_path,
+            status="uploaded",
+        )
+        db.add(doc)
+        db.flush()
+        if case.status in {"CASE_CREATED", "NEEDS_USER_INPUT"}:
+            transition_case_status(db, case, "EVIDENCE_COLLECTION", f"Uploaded {doc.filename}")
+        log(
+            db,
+            case_id,
+            "document_uploaded",
+            f"Uploaded {doc.filename} ({clean_type}, {size_bytes} bytes)",
+            {"document_id": doc.id, "doc_type": clean_type, "sha256": sha256[:12]},
+        )
+        db.commit()
+        committed = True
+    finally:
+        if not committed:
+            db.rollback()
+            delete_stored_file(storage_path)
     db.refresh(doc)
     return doc
 

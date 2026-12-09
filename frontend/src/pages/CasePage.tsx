@@ -203,6 +203,47 @@ export default function CasePage() {
     }
   }
 
+  async function downloadDocument(docId: string, filename: string) {
+    setError("");
+    try {
+      const blob = await api.downloadDocument(id, docId);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename.replace(/[\\/:*?"<>|]+/g, "_");
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (reason) {
+      setError((reason as Error).message);
+    }
+  }
+
+  async function openResolutionPdf() {
+    const popup = window.open("about:blank", "_blank");
+    if (popup) popup.opener = null;
+    setError("");
+    try {
+      const blob = await api.downloadPdf(id);
+      const url = URL.createObjectURL(blob);
+      if (popup) {
+        popup.location.href = url;
+      } else {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "claimpilot-resolution.pdf";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (reason) {
+      popup?.close();
+      setError((reason as Error).message);
+    }
+  }
+
   function openWizard(method: ContactMethod) {
     if (!ws) return;
     const claimAct = ws.actions.find((a) => a.kind === "claim_request");
@@ -291,9 +332,9 @@ export default function CasePage() {
           </div>
           <div className="flex items-center gap-2">
             <span className="rounded-full bg-brand/10 px-3 py-1 text-xs font-semibold text-brand">{c.status}</span>
-            <a href={api.pdfUrl(id)} target="_blank" rel="noreferrer" className="btn-ghost px-3 py-1.5 text-xs">
+            <button onClick={() => void openResolutionPdf()} className="btn-ghost px-3 py-1.5 text-xs">
               <Download size={14} /> PDF
-            </a>
+            </button>
           </div>
         </div>
 
@@ -379,9 +420,14 @@ export default function CasePage() {
                       <span className="font-medium">{d.filename}</span>{" "}
                       <span className="muted text-xs">({d.doc_type} · {(d.size_bytes / 1024).toFixed(1)} KB)</span>
                     </div>
-                    <button onClick={() => runAction(`del-${d.id}`, () => api.deleteDocument(id, d.id), `Removed ${d.filename}`)} className="text-red-500 hover:underline text-xs">
-                      <Trash2 size={14} />
-                    </button>
+                    <div className="flex items-center gap-3">
+                      <button onClick={() => void downloadDocument(d.id, d.filename)} aria-label={`Download ${d.filename}`} className="text-brand hover:underline text-xs">
+                        <Download size={14} />
+                      </button>
+                      <button onClick={() => runAction(`del-${d.id}`, () => api.deleteDocument(id, d.id), `Removed ${d.filename}`)} aria-label={`Delete ${d.filename}`} className="text-red-500 hover:underline text-xs">
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -723,9 +769,9 @@ export default function CasePage() {
                     <Globe size={15} /> Open Official Portal
                   </a>
                 )}
-                <a href={api.pdfUrl(id)} target="_blank" rel="noreferrer" className="btn-ghost">
+                <button onClick={() => void openResolutionPdf()} className="btn-ghost">
                   <Download size={15} /> Download Complaint PDF
-                </a>
+                </button>
                 <button
                   onClick={() => {
                     navigator.clipboard.writeText(messageBody);

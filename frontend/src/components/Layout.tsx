@@ -2,6 +2,7 @@ import { ReactNode, useEffect, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { ExternalLink, Menu, Moon, Plane, Sun, X } from "lucide-react";
 import { useTheme } from "../theme";
+import { useAuth } from "../auth";
 
 const LINKS = [
   ["Product", "/#how"], ["Features", "/#features"], ["Data", "/#data"], ["Safety", "/#safety"], ["News", "/#news"],
@@ -20,6 +21,7 @@ function ThemeToggle() {
 export function Layout({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const { pathname, hash } = useLocation();
+  const { user, logout } = useAuth();
   useEffect(() => { setOpen(false); }, [pathname, hash]);
   useEffect(() => {
     if (hash) setTimeout(() => document.querySelector(hash)?.scrollIntoView({ behavior: "smooth" }), 50);
@@ -37,9 +39,19 @@ export function Layout({ children }: { children: ReactNode }) {
           <nav className="hidden items-center gap-1 text-sm font-medium md:flex">
             {LINKS.map(([l, to]) => <Link key={l} to={to} className="rounded-lg px-3 py-2 hover:bg-slate-100 dark:hover:bg-white/10">{l}</Link>)}
             <NavLink to="/dashboard" className="rounded-lg px-3 py-2 hover:bg-slate-100 dark:hover:bg-white/10">Dashboard</NavLink>
+            {user ? (
+              <button onClick={logout} className="rounded-lg px-3 py-2 hover:bg-slate-100 dark:hover:bg-white/10">Sign out</button>
+            ) : (
+              <NavLink to="/auth" className="rounded-lg px-3 py-2 hover:bg-slate-100 dark:hover:bg-white/10">Sign in</NavLink>
+            )}
           </nav>
           <div className="flex items-center gap-2">
             <ThemeToggle />
+            {user ? (
+              <button onClick={logout} className="btn-ghost hidden sm:inline-flex">Sign out</button>
+            ) : (
+              <Link to="/auth" className="btn-ghost hidden sm:inline-flex">Sign in</Link>
+            )}
             <Link to="/new" className="btn-primary hidden sm:inline-flex">Start a Resolution</Link>
             <button className="grid h-9 w-9 place-items-center rounded-lg border border-slate-300 md:hidden dark:border-white/15" onClick={() => setOpen(!open)} aria-label="Menu">
               {open ? <X size={16} /> : <Menu size={16} />}
@@ -50,6 +62,11 @@ export function Layout({ children }: { children: ReactNode }) {
           <div className="space-y-1 border-t border-slate-200 p-3 md:hidden dark:border-white/10">
             {LINKS.map(([l, to]) => <Link key={l} to={to} className="block rounded-lg px-3 py-2 hover:bg-slate-100 dark:hover:bg-white/10">{l}</Link>)}
             <Link to="/dashboard" className="block rounded-lg px-3 py-2 hover:bg-slate-100 dark:hover:bg-white/10">Dashboard</Link>
+            {user ? (
+              <button onClick={logout} className="w-full rounded-lg px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-white/10">Sign out</button>
+            ) : (
+              <Link to="/auth" className="block rounded-lg px-3 py-2 hover:bg-slate-100 dark:hover:bg-white/10">Sign in</Link>
+            )}
             <Link to="/new" className="btn-primary w-full">Start a Resolution</Link>
           </div>
         )}

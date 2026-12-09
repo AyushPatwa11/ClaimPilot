@@ -7,7 +7,13 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import Profile
-from ..services.auth import create_access_token, get_current_user, hash_password, verify_password
+from ..services.auth import (
+    create_access_token,
+    get_current_user,
+    hash_password,
+    needs_password_rehash,
+    verify_password,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -51,6 +57,9 @@ def login(body: LoginBody, db: Session = Depends(get_db)):
     prof = db.scalar(select(Profile).where(Profile.email == email))
     if not prof or not prof.password_hash or not verify_password(body.password, prof.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    if needs_password_rehash(prof.password_hash):
+        prof.password_hash = hash_password(body.password)
+        db.commit()
     token = create_access_token(prof.id, prof.email)
     return {
         "access_token": token,

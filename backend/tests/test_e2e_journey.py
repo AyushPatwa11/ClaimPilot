@@ -8,6 +8,7 @@ import uuid
 from reportlab.pdfgen import canvas
 
 BASE = "http://127.0.0.1:8000"
+ACCESS_TOKEN = ""
 
 
 def make_pdf(lines: list[str]) -> bytes:
@@ -23,7 +24,9 @@ def make_pdf(lines: list[str]) -> bytes:
 
 def api_json(method: str, path: str, body: dict | None = None) -> dict | list:
     data = json.dumps(body).encode("utf-8") if body is not None else None
-    headers = {"Content-Type": "application/json", "X-User-Id": "e2e-test-user"}
+    headers = {"Content-Type": "application/json"}
+    if ACCESS_TOKEN:
+        headers["Authorization"] = f"Bearer {ACCESS_TOKEN}"
     req = urllib.request.Request(BASE + path, data=data, headers=headers, method=method)
     with urllib.request.urlopen(req, timeout=120) as resp:
         return json.loads(resp.read().decode("utf-8"))
@@ -41,22 +44,34 @@ def upload_pdf(case_id: str, filename: str, doc_type: str, pdf_bytes: bytes) -> 
         + f"\r\n--{boundary}--\r\n".encode(),
     ]
     body = b"".join(parts)
-    headers = {
-        "Content-Type": f"multipart/form-data; boundary={boundary}",
-        "X-User-Id": "e2e-test-user",
-    }
+    headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+    if ACCESS_TOKEN:
+        headers["Authorization"] = f"Bearer {ACCESS_TOKEN}"
     req = urllib.request.Request(f"{BASE}/api/cases/{case_id}/documents", data=body, headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=60) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
 def main():
+    global ACCESS_TOKEN
     # 0. Health check
     health = api_json("GET", "/api/health")
     print("Health:", health)
     assert health["status"] == "ok"
 
-    # 1. Create a new case
+    # 1. Create an isolated user and authenticate protected requests.
+    account = api_json(
+        "POST",
+        "/api/auth/register",
+        {
+            "email": f"e2e-{uuid.uuid4().hex}@example.test",
+            "password": "E2eTestPassword123!",
+            "full_name": "E2E Test",
+        },
+    )
+    ACCESS_TOKEN = account["access_token"]
+
+    # 2. Create a new case
     case = api_json(
         "POST",
         "/api/cases",
@@ -154,7 +169,10 @@ def main():
     assert ver["can_export"] is True
 
     # 10. Download PDF
-    req = urllib.request.Request(f"{BASE}/api/cases/{case_id}/resolution/pdf", headers={"X-User-Id": "e2e-test-user"})
+    req = urllib.request.Request(
+        f"{BASE}/api/cases/{case_id}/resolution/pdf",
+        headers={"Authorization": f"Bearer {ACCESS_TOKEN}"},
+    )
     with urllib.request.urlopen(req, timeout=60) as resp:
         pdf_data = resp.read()
     print(f"10. Downloaded PDF: {len(pdf_data)} bytes, header={pdf_data[:5]}")

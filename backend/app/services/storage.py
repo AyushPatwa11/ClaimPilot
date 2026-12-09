@@ -1,23 +1,32 @@
+import codecs
 import hashlib
 import os
 import re
 import uuid
 from pathlib import Path
 
+import fitz
 from fastapi import HTTPException, UploadFile
+from PIL import Image, UnidentifiedImageError
 
 from ..config import settings
 
-ALLOWED_MIME_TYPES = {
-    "application/pdf",
-    "image/png",
-    "image/jpeg",
-    "image/jpg",
-    "image/webp",
-    "text/plain",
+CHUNK_SIZE = 64 * 1024
+MIME_BY_EXTENSION = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".txt": "text/plain",
 }
 
-ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".txt"}
+IMAGE_FORMAT_BY_EXTENSION = {
+    ".png": ("image/png", "PNG"),
+    ".jpg": ("image/jpeg", "JPEG"),
+    ".jpeg": ("image/jpeg", "JPEG"),
+    ".webp": ("image/webp", "WEBP"),
+}
 
 DOC_TYPES = {
     "invoice",
@@ -35,77 +44,143 @@ def sanitize_filename(name: str) -> str:
     return cleaned[:120] or "document"
 
 
-def infer_mime_type(filename: str, content_type: str | None) -> str:
-    ext = Path(filename).suffix.lower()
-    if content_type and content_type in ALLOWED_MIME_TYPES:
-        return "image/jpeg" if content_type == "image/jpg" else content_type
-    mapping = {
-        ".pdf": "application/pdf",
-        ".png": "image/png",
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".webp": "image/webp",
-        ".txt": "text/plain",
-    }
-    if ext in mapping:
-        return mapping[ext]
-    raise HTTPException(
-        status_code=400,
-        detail="Unsupported file type. Allowed: PDF, PNG, JPG, WEBP, TXT.",
-    )
+def _is_within(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return path != root
+    except ValueError:
+        return False
+
+
+def _case_directory(case_id: str) -> tuple[Path, Path, bool]:
+    root = Path(settings.upload_dir).resolve()
+    case_dir = (root / case_id).resolve()
+    if not _is_within(case_dir, root):
+        raise HTTPException(status_code=400, detail="Invalid storage path.")
+    created = not case_dir.exists()
+    case_dir.mkdir(parents=True, exist_ok=True)
+    return root, case_dir, created
+
+
+def _validate_file(path: Path, extension: str, prefix: bytes) -> None:
+    if extension == ".pdf":
+        if not prefix.startswith(b"%PDF-"):
+            raise HTTPException(status_code=400, detail="Invalid PDF file.")
+        try:
+            with fitz.open(str(path)) as document:
+                if not document.is_pdf or document.needs_pass or document.page_count < 1:
+                    raise HTTPException(status_code=400, detail="Invalid PDF file.")
+        except (fitz.FileDataError, RuntimeError, ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid PDF file.") from exc
+        return
+
+    image_info = IMAGE_FORMAT_BY_EXTENSION.get(extension)
+    if image_info:
+        expected_mime, expected_format = image_info
+        if expected_mime == "image/png" and not prefix.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise HTTPException(status_code=400, detail="Invalid PNG file.")
+        if expected_mime == "image/jpeg" and not prefix.startswith(b"\xff\xd8\xff"):
+            raise HTTPException(status_code=400, detail="Invalid JPEG file.")
+        if expected_mime == "image/webp" and not (
+            prefix.startswith(b"RIFF") and prefix[8:12] == b"WEBP"
+        ):
+            raise HTTPException(status_code=400, detail="Invalid WebP file.")
+        try:
+            with Image.open(path) as image:
+                if image.format != expected_format or image.width * image.height > 40_000_000:
+                    raise HTTPException(status_code=400, detail=f"Invalid {expected_format} file.")
+                image.verify()
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid {expected_format} file.") from exc
+        return
+
+    if extension == ".txt":
+        return
+
+    raise HTTPException(status_code=400, detail="Unsupported file type.")
 
 
 async def save_upload(case_id: str, file: UploadFile) -> tuple[str, str, int, str]:
-    """Validate and store an uploaded file. Returns (storage_path, mime_type, size_bytes, sha256)."""
+    """Validate and atomically store an upload without buffering it in memory."""
     safe_name = sanitize_filename(file.filename or "upload")
-    ext = Path(safe_name).suffix.lower()
-    if ext not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported file extension '{ext}'. Allowed: PDF, PNG, JPG, WEBP, TXT.",
-        )
+    extension = Path(safe_name).suffix.lower()
+    expected_mime = MIME_BY_EXTENSION.get(extension)
+    if expected_mime is None:
+        raise HTTPException(status_code=400, detail="Unsupported file extension.")
 
-    mime_type = infer_mime_type(safe_name, file.content_type)
-    data = await file.read()
-    size_bytes = len(data)
+    declared_mime = (file.content_type or "").split(";", 1)[0].strip().lower()
+    if declared_mime == "image/jpg":
+        declared_mime = "image/jpeg"
+    if declared_mime != expected_mime:
+        raise HTTPException(status_code=400, detail="File extension and MIME type do not match.")
 
-    if size_bytes == 0:
-        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
-    if size_bytes > settings.max_upload_bytes:
-        max_mb = settings.max_upload_bytes // (1024 * 1024)
-        raise HTTPException(status_code=413, detail=f"File exceeds {max_mb} MB limit.")
-
-    # Basic magic-byte validation for PDF and images
-    if mime_type == "application/pdf" and not data.lstrip().startswith(b"%PDF"):
-        raise HTTPException(status_code=400, detail="Invalid PDF file header.")
-    if mime_type == "image/png" and not data.startswith(b"\x89PNG"):
-        raise HTTPException(status_code=400, detail="Invalid PNG file header.")
-    if mime_type == "image/jpeg" and not data.startswith(b"\xff\xd8"):
-        raise HTTPException(status_code=400, detail="Invalid JPEG file header.")
-
-    sha256 = hashlib.sha256(data).hexdigest()
-    root = Path(settings.upload_dir).resolve()
-    case_dir = root / case_id
-    case_dir.mkdir(parents=True, exist_ok=True)
+    root, case_dir, created_case_dir = _case_directory(case_id)
+    temporary_path = case_dir / f".{uuid.uuid4().hex}.upload"
     disk_name = f"{uuid.uuid4().hex}_{safe_name}"
-    dest = case_dir / disk_name
-    dest.write_bytes(data)
-    rel_path = f"{case_id}/{disk_name}"
-    return rel_path, mime_type, size_bytes, sha256
+    destination = case_dir / disk_name
+    relative_path = destination.relative_to(root).as_posix()
+    sha256 = hashlib.sha256()
+    size_bytes = 0
+    prefix = bytearray()
+    decoder = codecs.getincrementaldecoder("utf-8")("strict") if extension == ".txt" else None
+
+    try:
+        with temporary_path.open("xb") as output:
+            while True:
+                chunk = await file.read(CHUNK_SIZE)
+                if not chunk:
+                    break
+                size_bytes += len(chunk)
+                if size_bytes > settings.max_upload_bytes:
+                    max_mb = max(1, settings.max_upload_bytes // (1024 * 1024))
+                    raise HTTPException(status_code=413, detail=f"File exceeds {max_mb} MB limit.")
+                if len(prefix) < 12:
+                    prefix.extend(chunk[: 12 - len(prefix)])
+                if decoder:
+                    if b"\x00" in chunk:
+                        raise HTTPException(status_code=400, detail="Text files must contain UTF-8 text.")
+                    try:
+                        decoder.decode(chunk)
+                    except UnicodeDecodeError as exc:
+                        raise HTTPException(status_code=400, detail="Text files must contain UTF-8 text.") from exc
+                sha256.update(chunk)
+                output.write(chunk)
+        if size_bytes == 0:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        if decoder:
+            try:
+                decoder.decode(b"", final=True)
+            except UnicodeDecodeError as exc:
+                raise HTTPException(status_code=400, detail="Text files must contain UTF-8 text.") from exc
+        _validate_file(temporary_path, extension, bytes(prefix))
+        os.replace(temporary_path, destination)
+        return relative_path, expected_mime, size_bytes, sha256.hexdigest()
+    finally:
+        if temporary_path.exists():
+            temporary_path.unlink()
+        if created_case_dir and case_dir.exists() and not any(case_dir.iterdir()):
+            case_dir.rmdir()
+
+
+def _resolve_contained_path(storage_path: str) -> tuple[Path, Path]:
+    root = Path(settings.upload_dir).resolve()
+    relative = Path(storage_path)
+    if not storage_path or relative.is_absolute() or relative.drive or ".." in relative.parts:
+        raise HTTPException(status_code=400, detail="Invalid storage path.")
+    target = (root / relative).resolve()
+    if not _is_within(target, root):
+        raise HTTPException(status_code=400, detail="Invalid storage path.")
+    return root, target
 
 
 def resolve_storage_path(storage_path: str) -> Path:
-    root = Path(settings.upload_dir).resolve()
-    target = (root / storage_path).resolve()
-    if not str(target).startswith(str(root)):
-        raise HTTPException(status_code=400, detail="Invalid storage path.")
-    if not target.exists():
+    _, target = _resolve_contained_path(storage_path)
+    if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="Stored document file not found on disk.")
     return target
 
 
 def delete_stored_file(storage_path: str) -> None:
-    root = Path(settings.upload_dir).resolve()
-    target = (root / storage_path).resolve()
-    if str(target).startswith(str(root)) and target.exists():
-        os.remove(target)
+    _, target = _resolve_contained_path(storage_path)
+    if target.exists() and target.is_file():
+        target.unlink()

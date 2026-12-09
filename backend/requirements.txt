@@ -5,6 +5,9 @@ pydantic>=2.10.4
 pydantic-settings==2.7.0
 psycopg2-binary==2.9.10
 python-multipart==0.0.20
+PyJWT==2.10.1
+argon2-cffi==23.1.0
+Pillow==11.1.0
 google-genai>=3.8.0
 pymupdf==1.25.1
 reportlab==4.2.5

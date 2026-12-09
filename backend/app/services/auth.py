@@ -1,11 +1,10 @@
 import base64
 import hashlib
 import hmac
-import json
-import os
 import time
-from typing import Any
-
+import jwt
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from fastapi import Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 
@@ -13,62 +12,109 @@ from ..config import settings
 from ..db import get_db
 from ..models import Profile
 
+_password_hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=1, hash_len=32, salt_len=16)
+_LEGACY_PBKDF2_ITERATIONS = 100_000
+_LEGACY_SALT_BYTES = 16
+_LEGACY_DIGEST_BYTES = 32
+_MAX_ACCESS_TOKEN_TTL_SECONDS = 24 * 60 * 60
+_TOKEN_LEEWAY_SECONDS = 0
+
 
 def hash_password(password: str) -> str:
-    salt = os.urandom(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 100_000)
-    return base64.b64encode(salt + dk).decode("ascii")
+    return _password_hasher.hash(password)
 
 
 def verify_password(password: str, stored: str) -> bool:
+    if stored.startswith("$argon2id$"):
+        try:
+            return _password_hasher.verify(stored, password)
+        except (VerifyMismatchError, InvalidHashError, VerificationError, UnicodeEncodeError):
+            return False
+
     try:
-        raw = base64.b64decode(stored.encode("ascii"))
-        salt, dk = raw[:16], raw[16:]
-        check = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 100_000)
-        return hmac.compare_digest(dk, check)
-    except Exception:
+        raw = base64.b64decode(stored.encode("ascii"), validate=True)
+    except (ValueError, UnicodeEncodeError):
+        return False
+    if len(raw) != _LEGACY_SALT_BYTES + _LEGACY_DIGEST_BYTES:
+        return False
+    salt, expected = raw[:_LEGACY_SALT_BYTES], raw[_LEGACY_SALT_BYTES:]
+    try:
+        actual = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), salt, _LEGACY_PBKDF2_ITERATIONS
+        )
+    except UnicodeEncodeError:
+        return False
+    return hmac.compare_digest(expected, actual)
+
+
+def needs_password_rehash(stored: str) -> bool:
+    if not stored.startswith("$argon2id$"):
+        return True
+    try:
+        return _password_hasher.check_needs_rehash(stored)
+    except InvalidHashError:
         return False
 
 
-def _b64url(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
-
-
-def _unb64url(s: str) -> bytes:
-    pad = "=" * (-len(s) % 4)
-    return base64.urlsafe_b64decode((s + pad).encode("ascii"))
-
-
 def create_access_token(user_id: str, email: str = "", ttl_seconds: int = 86400) -> str:
-    header = _b64url(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
-    payload = _b64url(
-        json.dumps({"sub": user_id, "email": email, "exp": int(time.time()) + ttl_seconds}).encode()
+    if not isinstance(user_id, str) or not user_id.strip() or len(user_id) > 64:
+        raise ValueError("A valid user id is required to create an access token.")
+    if not isinstance(email, str):
+        raise ValueError("A valid email is required to create an access token.")
+    if type(ttl_seconds) is not int or not 0 < ttl_seconds <= _MAX_ACCESS_TOKEN_TTL_SECONDS:
+        raise ValueError("Access-token lifetime is outside the permitted range.")
+    now = int(time.time())
+    return jwt.encode(
+        {"sub": user_id, "email": email, "iat": now, "exp": now + ttl_seconds},
+        settings.auth_secret,
+        algorithm="HS256",
+        headers={"typ": "JWT"},
     )
-    signing_input = f"{header}.{payload}".encode("ascii")
-    sig = _b64url(hmac.new(settings.auth_secret.encode("utf-8"), signing_input, hashlib.sha256).digest())
-    return f"{header}.{payload}.{sig}"
 
 
-def decode_access_token(token: str) -> dict[str, Any]:
+def decode_access_token(token: str) -> dict:
+    def invalid_token() -> HTTPException:
+        return HTTPException(status_code=401, detail="Invalid authentication token")
+
+    if not isinstance(token, str) or not token:
+        raise invalid_token()
     try:
-        parts = token.split(".")
-        if len(parts) != 3:
-            raise ValueError("Malformed token")
-        header_b, payload_b, sig_b = parts
-        signing_input = f"{header_b}.{payload_b}".encode("ascii")
-        expected = _b64url(
-            hmac.new(settings.auth_secret.encode("utf-8"), signing_input, hashlib.sha256).digest()
+        header = jwt.get_unverified_header(token)
+    except jwt.InvalidTokenError as exc:
+        raise invalid_token() from exc
+    if set(header) != {"alg", "typ"} or header.get("alg") != "HS256" or header.get("typ") != "JWT":
+        raise invalid_token()
+
+    try:
+        payload = jwt.decode(
+            token,
+            settings.auth_secret,
+            algorithms=["HS256"],
+            options={
+                "require": ["sub", "email", "iat", "exp"],
+                "verify_iat": True,
+                "verify_exp": True,
+                "verify_sub": True,
+            },
+            leeway=_TOKEN_LEEWAY_SECONDS,
         )
-        if not hmac.compare_digest(sig_b, expected):
-            raise ValueError("Invalid signature")
-        payload = json.loads(_unb64url(payload_b).decode("utf-8"))
-        if int(payload.get("exp", 0)) < int(time.time()):
-            raise ValueError("Token expired")
-        if not payload.get("sub"):
-            raise ValueError("Missing subject")
-        return payload
-    except Exception as exc:
-        raise HTTPException(status_code=401, detail=f"Invalid authentication token: {exc}") from exc
+    except jwt.InvalidTokenError as exc:
+        raise invalid_token() from exc
+
+    now = int(time.time())
+    if (
+        not isinstance(payload.get("sub"), str)
+        or not payload["sub"].strip()
+        or len(payload["sub"]) > 64
+        or not isinstance(payload.get("email"), str)
+        or type(payload.get("iat")) is not int
+        or type(payload.get("exp")) is not int
+        or payload["exp"] <= payload["iat"]
+        or payload["exp"] - payload["iat"] > _MAX_ACCESS_TOKEN_TTL_SECONDS
+        or payload["iat"] > now
+    ):
+        raise invalid_token()
+    return payload
 
 
 def ensure_profile(db: Session, user_id: str, email: str = "", full_name: str = "") -> Profile:
@@ -91,17 +137,18 @@ def get_current_user(
 ) -> str:
     """Authenticate via Bearer token (preferred) or dev X-User-Id header when enabled."""
     if authorization:
-        if not authorization.lower().startswith("bearer "):
+        parts = authorization.split()
+        if len(parts) != 2 or parts[0].lower() != "bearer":
             raise HTTPException(status_code=401, detail="Authorization header must use Bearer scheme")
-        token = authorization.split(" ", 1)[1].strip()
-        payload = decode_access_token(token)
-        uid = str(payload["sub"])[:64]
-        ensure_profile(db, uid, email=str(payload.get("email") or ""))
+        payload = decode_access_token(parts[1])
+        uid = payload["sub"]
+        if not db.get(Profile, uid):
+            raise HTTPException(status_code=401, detail="Invalid authentication token")
         return uid
 
     if settings.allow_demo_header:
         uid = (x_user_id or "demo").strip()[:64] or "demo"
-        ensure_profile(db, uid)
-        return uid
+        if db.get(Profile, uid):
+            return uid
 
     raise HTTPException(status_code=401, detail="Authentication required")

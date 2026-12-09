@@ -1,5 +1,23 @@
 const BASE = import.meta.env.VITE_API_URL ?? "";
 
+export type AuthUser = {
+  id: string;
+  email: string;
+  full_name: string;
+};
+
+export type AuthResponse = {
+  access_token: string;
+  token_type: "bearer";
+  user: AuthUser;
+};
+
+let accessToken: string | null = null;
+
+export function setAccessToken(token: string | null) {
+  accessToken = token;
+}
+
 export type DocumentItem = {
   id: string;
   filename: string;
@@ -266,12 +284,15 @@ export type Workspace = {
   events: AgentEvent[];
 };
 
-async function req<T>(path: string, init?: RequestInit): Promise<T> {
+async function req<T>(path: string, init?: RequestInit, authenticated = true): Promise<T> {
   let res: Response;
   try {
+    const headers = new Headers(init?.headers);
+    if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+    if (authenticated && accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
     res = await fetch(BASE + path, {
       ...init,
-      headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+      headers,
     });
   } catch {
     throw new Error("Cannot reach the server. Is the backend running on port 8000?");
@@ -285,6 +306,22 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json();
 }
 
+async function reqBlob(path: string): Promise<Blob> {
+  let res: Response;
+  try {
+    const headers = new Headers();
+    if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+    res = await fetch(BASE + path, { headers });
+  } catch {
+    throw new Error("Cannot reach the server. Is the backend running on port 8000?");
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Request failed (${res.status})`);
+  }
+  return res.blob();
+}
+
 export function uploadDocument(
   caseId: string,
   file: File,
@@ -294,6 +331,7 @@ export function uploadDocument(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${BASE}/api/cases/${caseId}/documents`);
+    if (accessToken) xhr.setRequestHeader("Authorization", `Bearer ${accessToken}`);
     xhr.upload.onprogress = (ev) => {
       if (ev.lengthComputable && onProgress) {
         onProgress(Math.round((ev.loaded / ev.total) * 100));
@@ -335,6 +373,13 @@ export async function pollAgentRun(caseId: string, runId: string): Promise<Agent
 }
 
 export const api = {
+  login: (email: string, password: string) =>
+    req<AuthResponse>("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }, false),
+  register: (email: string, password: string, full_name: string) =>
+    req<AuthResponse>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ email, password, full_name }),
+    }, false),
   listCases: () => req<Case[]>("/api/cases"),
   getCase: (id: string) => req<Case>(`/api/cases/${id}`),
   createCase: (b: CaseInput) => req<Case>("/api/cases", { method: "POST", body: JSON.stringify(b) }),
@@ -342,7 +387,9 @@ export const api = {
   workspace: (id: string) => req<Workspace>(`/api/cases/${id}/workspace`),
   deleteDocument: (caseId: string, docId: string) =>
     req<void>(`/api/cases/${caseId}/documents/${docId}`, { method: "DELETE" }),
-  documentUrl: (caseId: string, docId: string) => `${BASE}/api/cases/${caseId}/documents/${docId}/file`,
+  downloadDocument: (caseId: string, docId: string) =>
+    reqBlob(`/api/cases/${caseId}/documents/${docId}/file`),
+  downloadPdf: (caseId: string) => reqBlob(`/api/cases/${caseId}/resolution/pdf`),
   investigate: (id: string) => req<{ run_id: string; status: string }>(`/api/cases/${id}/investigate`, { method: "POST" }),
   reanalyse: (id: string) => req<{ run_id: string; status: string }>(`/api/cases/${id}/reanalyse`, { method: "POST" }),
   pause: (id: string) => req<Record<string, unknown>>(`/api/cases/${id}/pause`, { method: "POST" }),
@@ -376,7 +423,6 @@ export const api = {
     }),
   verifyResolution: (id: string) =>
     req<PackageVerification>(`/api/cases/${id}/resolution/verify`, { method: "POST" }),
-  pdfUrl: (id: string) => `${BASE}/api/cases/${id}/resolution/pdf`,
   requestApproval: (caseId: string, action_id: string, recipient: string, channel: string) =>
     req<ApprovalItem>(`/api/cases/${caseId}/approvals/request`, {
       method: "POST",

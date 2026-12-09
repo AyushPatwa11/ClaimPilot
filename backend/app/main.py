@@ -35,34 +35,35 @@ async def _followup_loop():
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     Base.metadata.create_all(engine)
-    with SessionLocal() as db:
-        ensure_profile(db, "demo", email="demo@claimpilot.local", full_name="Demo Consumer")
-        count = db.scalar(select(func.count()).select_from(models.Case)) or 0
-        if count == 0:
-            demo = models.Case(
-                code="CP-001",
-                user_id="demo",
-                title="Poco M4 Pro 5G - warranty",
-                complaint_type="warranty",
-                product="Poco M4 Pro 5G",
-                seller="Xiaomi",
-                purchase_date="2026-11-29",
-                amount=12200.0,
-                description="Battery problem: phone battery drains rapidly and shuts down unexpectedly. Seeking new same-model replacement.",
-                desired_outcome="New same-model replacement",
-                status="CASE_CREATED",
-            )
-            db.add(demo)
-            db.flush()
-            db.add(
-                models.AuditLog(
-                    case_id=demo.id,
-                    event_type="case_created",
-                    message="Synthetic demo case CP-001 initialized for Poco M4 Pro 5G",
-                    data={"type": "warranty", "synthetic": True},
+    if settings.app_env.strip().lower() != "production":
+        with SessionLocal() as db:
+            ensure_profile(db, "demo", email="demo@claimpilot.local", full_name="Demo Consumer")
+            count = db.scalar(select(func.count()).select_from(models.Case)) or 0
+            if count == 0:
+                demo = models.Case(
+                    code="CP-001",
+                    user_id="demo",
+                    title="Poco M4 Pro 5G - warranty",
+                    complaint_type="warranty",
+                    product="Poco M4 Pro 5G",
+                    seller="Xiaomi",
+                    purchase_date="2026-11-29",
+                    amount=12200.0,
+                    description="Battery problem: phone battery drains rapidly and shuts down unexpectedly. Seeking new same-model replacement.",
+                    desired_outcome="New same-model replacement",
+                    status="CASE_CREATED",
                 )
-            )
-        db.commit()
+                db.add(demo)
+                db.flush()
+                db.add(
+                    models.AuditLog(
+                        case_id=demo.id,
+                        event_type="case_created",
+                        message="Synthetic demo case CP-001 initialized for Poco M4 Pro 5G",
+                        data={"type": "warranty", "synthetic": True},
+                    )
+                )
+            db.commit()
 
     worker_task = asyncio.create_task(_followup_loop())
     try:
