@@ -1,16 +1,17 @@
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import AuditLog, Case
 from ..schemas import CaseCreate, CaseOut, EventOut
+from ..services.auth import get_current_user
 
 router = APIRouter(prefix="/api/cases", tags=["cases"])
 
 
-def current_user(x_user_id: str = Header(default="demo")) -> str:
-    return x_user_id[:64]
+def current_user(user_id: str = Depends(get_current_user)) -> str:
+    return user_id
 
 
 def get_owned_case(db: Session, case_id: str, user_id: str) -> Case:
@@ -31,6 +32,7 @@ def create_case(body: CaseCreate, db: Session = Depends(get_db), user: str = Dep
         code=f"CP-{n + 1:03d}",
         user_id=user,
         title=f"{body.product} - {body.complaint_type.replace('_', ' ')}",
+        status="CASE_CREATED",
         **body.model_dump(),
     )
     db.add(case)

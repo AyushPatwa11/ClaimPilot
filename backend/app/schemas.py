@@ -22,9 +22,16 @@ class CaseCreate(BaseModel):
 class DocumentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
+    case_id: str
     filename: str
+    mime_type: str
     doc_type: str
     size_bytes: int
+    sha256: str = ""
+    status: str
+    extraction_method: str | None = None
+    page_count: int | None = None
+    quality: float | None = None
     created_at: datetime
 
 
@@ -41,7 +48,10 @@ class CaseOut(BaseModel):
     description: str
     desired_outcome: str
     status: str
+    paused: bool = False
+    serial_number: str | None = None
     readiness: int
+    plan_version: int = 0
     plan: dict | None
     created_at: datetime
     updated_at: datetime

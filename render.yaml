@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: claimpilot-backend
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: ALLOW_DEMO_HEADER
+        value: "false"
+      - key: CORS_ORIGINS
+        sync: false

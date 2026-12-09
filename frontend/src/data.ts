@@ -68,12 +68,12 @@ export const SAFETY_RULES = [
 export const FEATURES = [
   { title: "Guided case creation", text: "Describe the problem, product, seller, dates and the outcome you want.", live: true },
   { title: "Case dashboard & activity log", text: "Every case is saved with a timestamped history of what happened.", live: true },
-  { title: "Document vault", text: "Upload invoices, warranties, chats and photos to private storage.", live: false },
-  { title: "Fact extraction with sources", text: "AI pulls dates, amounts and defects and links each fact to its document.", live: false },
-  { title: "Policy clause matching", text: "Finds the clauses in your own warranty that apply to the problem.", live: false },
-  { title: "Contradiction detection", text: "Flags mismatched dates, amounts and defects across documents.", live: false },
-  { title: "Dynamic replanning agent", text: "New evidence re-opens earlier conclusions and the plan is updated.", live: false },
-  { title: "Readiness score + PDF package", text: "A transparent preparation score and a verified complaint package.", live: false },
+  { title: "Document vault", text: "Upload invoices, warranties, chats and photos to private storage.", live: true },
+  { title: "Fact extraction with sources", text: "AI pulls dates, amounts and defects and links each fact to its document.", live: true },
+  { title: "Policy clause matching", text: "Finds the clauses in your own warranty that apply to the problem.", live: true },
+  { title: "Contradiction detection", text: "Flags mismatched dates, amounts and defects across documents.", live: true },
+  { title: "Dynamic replanning agent", text: "New evidence re-opens earlier conclusions and the plan is updated.", live: true },
+  { title: "Readiness score + PDF package", text: "A transparent preparation score and a verified complaint package.", live: true },
 ];
 
 export const CASE_TYPES = [
