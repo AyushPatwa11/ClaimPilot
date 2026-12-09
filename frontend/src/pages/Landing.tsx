@@ -42,7 +42,8 @@ function Hero() {
         <source src="/hero.mp4" type="video/mp4" />
       </video>
       <img src="/hero-poster.jpg" alt="" className="absolute inset-0 -z-30 h-full w-full object-cover" />
-      <div className="absolute inset-0 -z-10 bg-gradient-to-b from-navy/70 via-navy/40 to-navy" />
+      <div className="absolute inset-0 -z-10 bg-gradient-to-r from-navy/95 via-navy/70 to-navy/35" />
+      <div className="absolute inset-0 -z-10 bg-gradient-to-b from-navy/50 via-transparent to-navy" />
       <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-20 lg:grid-cols-2 lg:py-28">
         <div>
           <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-medium backdrop-blur">

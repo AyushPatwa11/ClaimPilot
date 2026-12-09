@@ -65,6 +65,10 @@ class ActionPatch(BaseModel):
     approval_status: str = Field(default="edited")
 
 
+class SelectSolutionBody(BaseModel):
+    desired_outcome: str = Field(min_length=2, max_length=300)
+
+
 class ApprovalRequestBody(BaseModel):
     action_id: str
     recipient: str = Field(default="", max_length=200)
@@ -552,6 +556,27 @@ def generate_resolution(case_id: str, db: Session = Depends(get_db), user: str =
     log(db, case.id, "resolution_generated", f"Generated resolution package ({len(res['sections'])} sections)")
     db.commit()
     return res
+
+
+@router.post("/select-solution")
+def select_solution(
+    case_id: str,
+    body: SelectSolutionBody,
+    db: Session = Depends(get_db),
+    user: str = Depends(current_user),
+):
+    case = get_owned_case(db, case_id, user)
+    case.desired_outcome = body.desired_outcome.strip()
+    res = generate_resolution_package(db, case)
+    log(
+        db,
+        case.id,
+        "solution_selected",
+        f"User selected desired solution: {case.desired_outcome}",
+        {"desired_outcome": case.desired_outcome},
+    )
+    db.commit()
+    return {"desired_outcome": case.desired_outcome, "sections": res["sections"]}
 
 
 @router.patch("/resolution/{action_id}")

@@ -35,7 +35,7 @@ export default function Dashboard() {
         </div>
       )}
       <div className="mt-8 grid gap-6 lg:grid-cols-3">
-        <section className="lg:col-span-2">
+        <section className="min-w-0 lg:col-span-2">
           <h2 className="font-semibold">Recent cases</h2>
           {cases && cases.length === 0 && (
             <div className="card mt-3 border-dashed p-10 text-center">

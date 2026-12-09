@@ -324,7 +324,7 @@ export function uploadDocument(
 }
 
 export async function pollAgentRun(caseId: string, runId: string): Promise<AgentRunItem> {
-  for (let i = 0; i < 90; i++) {
+  for (let i = 0; i < 200; i++) {
     const run = await req<AgentRunItem>(`/api/cases/${caseId}/agent-runs/${runId}`);
     if (run.status !== "queued" && run.status !== "running") {
       return run;
@@ -364,6 +364,11 @@ export const api = {
     }),
   generateResolution: (id: string) =>
     req<Record<string, unknown>>(`/api/cases/${id}/resolution/generate`, { method: "POST" }),
+  selectSolution: (id: string, desired_outcome: string) =>
+    req<{ desired_outcome: string }>(`/api/cases/${id}/select-solution`, {
+      method: "POST",
+      body: JSON.stringify({ desired_outcome }),
+    }),
   patchResolution: (caseId: string, actionId: string, content: string, recipient?: string) =>
     req<Record<string, unknown>>(`/api/cases/${caseId}/resolution/${actionId}`, {
       method: "PATCH",

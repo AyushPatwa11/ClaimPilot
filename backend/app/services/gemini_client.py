@@ -20,9 +20,10 @@ def generate_with_retry(client: genai.Client, **kwargs: Any) -> Any:
     for attempt, delay in enumerate(delays + [0]):
         try:
             return client.models.generate_content(**kwargs)
-        except genai_errors.ClientError as exc:
-            if getattr(exc, "code", None) == 429 and attempt < len(delays):
-                log.warning("Gemini 429 rate limit hit; waiting %ds before retry %d", delay, attempt + 1)
+        except (genai_errors.ClientError, genai_errors.ServerError) as exc:
+            code = getattr(exc, "code", None)
+            if code in {429, 503} and attempt < len(delays):
+                log.warning("Gemini %s hit; waiting %ds before retry %d", code, delay, attempt + 1)
                 time.sleep(delay)
                 continue
             raise
