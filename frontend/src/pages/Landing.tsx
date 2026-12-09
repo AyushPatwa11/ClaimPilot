@@ -38,11 +38,11 @@ const SrcLink = ({ src }: { src: Src }) => (
 function Hero() {
   return (
     <section className="relative isolate overflow-hidden bg-navy text-white">
-      <video className="absolute inset-0 -z-20 h-full w-full object-cover motion-reduce:hidden" autoPlay muted loop playsInline poster="/hero-poster.jpg" aria-hidden>
+      <video className="absolute inset-0 -z-20 h-full w-full object-cover opacity-80" autoPlay muted loop playsInline poster="/hero-poster.jpg" aria-hidden>
         <source src="/hero.mp4" type="video/mp4" />
       </video>
       <img src="/hero-poster.jpg" alt="" className="absolute inset-0 -z-30 h-full w-full object-cover" />
-      <div className="absolute inset-0 -z-10 bg-gradient-to-r from-navy/95 via-navy/70 to-navy/35" />
+      <div className="absolute inset-0 -z-10 bg-gradient-to-r from-navy/90 via-navy/55 to-navy/25" />
       <div className="absolute inset-0 -z-10 bg-gradient-to-b from-navy/50 via-transparent to-navy" />
       <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-20 lg:grid-cols-2 lg:py-28">
         <div>

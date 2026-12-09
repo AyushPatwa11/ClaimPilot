@@ -43,9 +43,9 @@ export default function Dashboard() {
               <Link to="/new" className="btn-primary mt-4">Create your first case</Link>
             </div>
           )}
-          <div className="mt-3 grid gap-3">
+          <div className="mt-3 grid min-w-0 gap-3">
             {cases?.map((c) => (
-              <Link key={c.id} to={`/cases/${c.id}`} className="card flex items-center justify-between gap-4 p-5 transition hover:border-brand">
+              <Link key={c.id} to={`/cases/${c.id}`} className="card flex min-w-0 items-center justify-between gap-4 overflow-hidden p-5 transition hover:border-brand">
                 <div className="min-w-0">
                   <div className="muted text-xs">{c.code} · {c.complaint_type.replace(/_/g, " ")}</div>
                   <div className="mt-1 truncate font-semibold">{c.title}</div>
