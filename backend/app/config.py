@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     max_upload_bytes: int = 10 * 1024 * 1024
     auth_secret: str = "dev-claimpilot-secret-change-in-production"
     allow_demo_header: bool = False
+    forwarded_allow_ips: str = ""
     approval_expiry_hours: int = 24
     max_agent_tool_calls: int = 16
     max_agent_tokens: int = 60000
@@ -30,6 +31,13 @@ class Settings(BaseSettings):
         if self.app_env.strip().lower() == "production":
             if self.allow_demo_header:
                 raise ValueError("Demo-header authentication must be disabled in production.")
+            if not self.database_url.strip().lower().startswith(
+                ("postgres://", "postgresql://", "postgresql+psycopg2://")
+            ):
+                raise ValueError("Production requires a shared PostgreSQL database for authentication rate limits.")
+            trusted_proxies = [ip.strip() for ip in self.forwarded_allow_ips.split(",") if ip.strip()]
+            if not trusted_proxies or "*" in trusted_proxies:
+                raise ValueError("Production requires an explicit FORWARDED_ALLOW_IPS proxy allowlist.")
             if (
                 self.auth_secret == "dev-claimpilot-secret-change-in-production"
                 or self.auth_secret == "change-me-in-production"

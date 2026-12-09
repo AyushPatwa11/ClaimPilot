@@ -29,6 +29,13 @@ class Profile(Base, Timestamped):
     timezone: Mapped[str] = mapped_column(String, default="Asia/Kolkata")
 
 
+class AuthRateLimit(Base):
+    __tablename__ = "auth_rate_limits"
+    key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    request_count: Mapped[int] = mapped_column(Integer)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class Case(Base, Timestamped):
     __tablename__ = "cases"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_id)

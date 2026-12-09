@@ -12,6 +12,10 @@ export type AuthResponse = {
   user: AuthUser;
 };
 
+export type RegistrationResponse = {
+  detail: string;
+};
+
 let accessToken: string | null = null;
 
 export function setAccessToken(token: string | null) {
@@ -376,7 +380,7 @@ export const api = {
   login: (email: string, password: string) =>
     req<AuthResponse>("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }, false),
   register: (email: string, password: string, full_name: string) =>
-    req<AuthResponse>("/api/auth/register", {
+    req<RegistrationResponse>("/api/auth/register", {
       method: "POST",
       body: JSON.stringify({ email, password, full_name }),
     }, false),

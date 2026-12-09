@@ -37,25 +37,13 @@ API Docs: http://127.0.0.1:8000/docs
 
 The browser app provides registration and sign-in. Access tokens stay in memory only; reloading the page signs the user out. Protected JSON requests, uploads, and downloads use the same bearer token. Do not put access tokens in local storage, session storage, URLs, or logs.
 
-Demo-header authentication (`X-User-Id`) is disabled by default. Keep `ALLOW_DEMO_HEADER=false` outside isolated local testing. Unknown token subjects are not provisioned as profiles. In production, set `APP_ENV=production`, keep demo-header authentication disabled, and supply a strong, unique `AUTH_SECRET` through the deployment's secret manager. Startup rejects the built-in development key, known placeholder, short secrets, or enabled demo-header authentication. Render configuration generates the secret and marks the service as production.
+Demo-header authentication (`X-User-Id`) is disabled by default. Keep `ALLOW_DEMO_HEADER=false` outside isolated local testing. Unknown token subjects are not provisioned as profiles. In production, set `APP_ENV=production`, keep demo-header authentication disabled, and supply a strong, unique `AUTH_SECRET` through the deployment's secret manager. Startup rejects the built-in development key, known placeholder, short secrets, enabled demo-header authentication, and SQLite as the production database.
 
-The API does not include a shared rate-limit store. Before exposing it publicly, apply a source-IP rate limit at the trusted ingress/WAF for both `POST /api/auth/login` and `POST /api/auth/register` (for example, 10 requests/minute with a small burst, returning HTTP 429). A reverse-proxy operator can apply this Nginx policy:
+Login and registration use atomic, database-backed fixed-window limits shared across workers and instances that use the same PostgreSQL database. Login is limited to 5 attempts per email and 60 per client IP per 15 minutes; registration is limited to 3 attempts per email and 20 per client IP per hour. Exceeding a limit returns HTTP 429 with `Retry-After`. Rate-limit keys are HMACed with `AUTH_SECRET`; the table stores no raw email addresses or IPs. Registration always returns the same generic 202 response for new and existing addresses; users sign in after submitting registration.
 
-```nginx
-# Define in the http context. Trust forwarded client IPs only from known proxies.
-limit_req_zone $binary_remote_addr zone=claimpilot_auth:10m rate=10r/m;
-limit_req_status 429;
+Every production instance must use the same shared PostgreSQL `DATABASE_URL` and the same `AUTH_SECRET`. Production startup requires an explicit `FORWARDED_ALLOW_IPS` allowlist, which Uvicorn uses to accept forwarded client IPs only from trusted proxies; wildcard `*` is rejected. Configure the actual proxy addresses and keep ingress/WAF rate limits enabled as defense in depth. The repository does not change any deployed service or database.
 
-# Define in the API server context.
-location ~ ^/api/auth/(login|register)$ {
-    limit_req zone=claimpilot_auth burst=5 nodelay;
-    proxy_pass http://claimpilot_backend;
-}
-```
-
-Configure client-IP forwarding only for known proxy hops; otherwise clients may spoof the rate-limit key. Verify the rule is active at the production edge before public launch. No production service or database is changed by this repository configuration.
-
-Passwords use Argon2id for new registrations. Existing PBKDF2 hashes remain verifiable and are upgraded on successful login. Uploads are size-capped while streaming and format-checked, but the application does not scan files for malware; deploy malware scanning/quarantine before relying on uploaded content in a high-risk environment.
+Passwords use Argon2id for new registrations. Existing PBKDF2 hashes remain verifiable and are upgraded on successful login. Uploads are size-capped while streaming and format-checked, but the application does not scan uploaded files for malware and does not quarantine them pending a scan. Before accepting real user documents in production, implement malware scanning and quarantine: keep files unavailable to extraction, AI processing, workflows, and downloads until a scanner marks them clean; retain/quarantine or reject files on a malicious result, scanner error, or timeout. This is a deployment prerequisite, not an existing control.
 
 ## 2. Run Frontend (React + Vite)
 

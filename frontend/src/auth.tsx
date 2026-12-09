@@ -4,7 +4,7 @@ import { api, AuthUser, setAccessToken } from "./api";
 type AuthContextValue = {
   user: AuthUser | null;
   login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, full_name: string) => Promise<void>;
+  register: (email: string, password: string, full_name: string) => Promise<string>;
   logout: () => void;
 };
 
@@ -21,8 +21,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function register(email: string, password: string, full_name: string) {
     const response = await api.register(email, password, full_name);
-    setAccessToken(response.access_token);
-    setUser(response.user);
+    return response.detail;
   }
 
   function logout() {

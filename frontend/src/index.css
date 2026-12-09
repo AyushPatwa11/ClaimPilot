@@ -11,6 +11,8 @@
 }
 html { scroll-behavior: smooth; scroll-padding-top: 80px; }
 body { @apply bg-slate-50 text-navy antialiased dark:bg-navy dark:text-slate-100; }
+:focus-visible { outline: 3px solid #0f766e; outline-offset: 3px; }
+.dark :focus-visible { outline-color: #5eead4; }
 @layer components {
   .card { @apply rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-white/10 dark:bg-surface; }
   .btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-xl bg-brand px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:opacity-50; }
@@ -18,6 +20,9 @@ body { @apply bg-slate-50 text-navy antialiased dark:bg-navy dark:text-slate-100
   .input { @apply mt-1 w-full rounded-lg border border-slate-500 bg-white px-3 py-2 text-sm text-navy outline-none focus:border-brand dark:border-slate-500 dark:bg-navy dark:text-white; }
   .muted { @apply text-slate-600 dark:text-slate-400; }
   .eyebrow { @apply text-xs font-semibold uppercase tracking-widest text-brand dark:text-teal; }
+}
+@media (forced-colors: active) {
+  :focus-visible { outline-color: Highlight; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

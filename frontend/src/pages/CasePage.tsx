@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -95,6 +95,7 @@ export default function CasePage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(false);
   const stageHeadingRef = useRef<HTMLHeadingElement>(null);
+  const pendingStageFocusRef = useRef<JourneyStage | null>(null);
 
   // Upload state
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -124,9 +125,28 @@ export default function CasePage() {
   const [fupTitle, setFupTitle] = useState("Follow up if no seller response");
   const [fupDate, setFupDate] = useState("");
 
-  useEffect(() => {
-    requestAnimationFrame(() => stageHeadingRef.current?.focus({ preventScroll: true }));
+  const previousStageRef = useRef(stage);
+  const previousWizardStepRef = useRef(wizardStep);
+  useLayoutEffect(() => {
+    const stageChanged = previousStageRef.current !== stage;
+    const wizardStepChanged = previousWizardStepRef.current !== wizardStep;
+    if (!stageChanged && stage === "wizard" && wizardStepChanged) {
+      stageHeadingRef.current?.focus({ preventScroll: true });
+    }
+    previousStageRef.current = stage;
+    previousWizardStepRef.current = wizardStep;
   }, [stage, wizardStep]);
+
+  function focusStageHeadingAfterTransition(completedStage: JourneyStage) {
+    if (pendingStageFocusRef.current !== completedStage) return;
+    pendingStageFocusRef.current = null;
+    stageHeadingRef.current?.focus({ preventScroll: true });
+  }
+
+  function setJourneyStage(nextStage: JourneyStage, shouldFocusHeading: boolean) {
+    pendingStageFocusRef.current = shouldFocusHeading && nextStage !== stage ? nextStage : null;
+    setStage(nextStage);
+  }
 
   const load = useCallback(async (autoStage = false) => {
     try {
@@ -163,13 +183,14 @@ export default function CasePage() {
       await load();
       setNotice(msg);
     } catch (e) {
+      setNotice("");
       setError((e as Error).message);
     } finally {
       setBusy(null);
     }
   }
 
-  async function runInvestigationAndGenerate() {
+  async function runInvestigationAndGenerate(shouldFocusHeading: boolean) {
     setBusy("investigate");
     setError("");
     setNotice("Running AI investigation...");
@@ -182,9 +203,10 @@ export default function CasePage() {
       setNotice("Generating Resolution Report...");
       await api.generateResolution(id);
       await load();
-      setStage("report");
+      setJourneyStage("report", shouldFocusHeading);
       setNotice("Resolution Report ready.");
     } catch (e) {
+      setNotice("");
       setError((e as Error).message);
     } finally {
       setBusy(null);
@@ -252,7 +274,7 @@ export default function CasePage() {
     }
   }
 
-  function openWizard(method: ContactMethod) {
+  function openWizard(method: ContactMethod, shouldFocusHeading = false) {
     if (!ws) return;
     const claimAct = ws.actions.find((a) => a.kind === "claim_request");
     setContactMethod(method);
@@ -268,7 +290,7 @@ export default function CasePage() {
     else if (method === "whatsapp") setRecipient("");
     else if (method === "website") setRecipient("https://consumerhelpline.gov.in");
     else setRecipient(ws.case.seller || "Official Support");
-    setStage("wizard");
+    setJourneyStage("wizard", shouldFocusHeading);
   }
 
   async function handleApproveAndDispatch() {
@@ -342,7 +364,7 @@ export default function CasePage() {
             <h1 className="mt-1 text-2xl font-bold">{c.title}</h1>
           </div>
           <div className="flex items-center gap-2">
-            <span className="rounded-full bg-brand/10 px-3 py-1 text-xs font-semibold text-brand">{c.status}</span>
+            <span className="rounded-full bg-brand/10 px-3 py-1 text-xs font-semibold text-blue-700 dark:text-blue-300">{c.status}</span>
             <button onClick={() => void openResolutionPdf()} className="btn-ghost px-3 py-1.5 text-xs">
               <Download size={14} /> PDF
             </button>
@@ -353,9 +375,9 @@ export default function CasePage() {
           {stepsNav.map((s) => (
             <button
               key={s.key}
-              onClick={() => {
-                if (s.key === "wizard" && !contactMethod) openWizard("email");
-                else setStage(s.key);
+              onClick={(event) => {
+                if (s.key === "wizard" && !contactMethod) openWizard("email", event.detail === 0);
+                else setJourneyStage(s.key, event.detail === 0);
               }}
               aria-current={stage === s.key ? "step" : undefined}
               className={`rounded-xl px-3 py-2 text-left text-xs font-semibold transition ${
@@ -382,6 +404,7 @@ export default function CasePage() {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -8 }}
           transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+          onAnimationComplete={() => focusStageHeadingAfterTransition("investigate")}
           className="space-y-6"
         >
           <form onSubmit={handleUpload} className="card space-y-3 p-6">
@@ -431,7 +454,7 @@ export default function CasePage() {
               </button>
               <button
                 type="button"
-                onClick={runInvestigationAndGenerate}
+                onClick={(event) => void runInvestigationAndGenerate(event.detail === 0)}
                 disabled={busy !== null || documents.length === 0}
                 className="btn-primary"
               >
@@ -440,7 +463,7 @@ export default function CasePage() {
               </button>
               <button
                 type="button"
-                onClick={() => setStage("report")}
+                onClick={(event) => setJourneyStage("report", event.detail === 0)}
                 className="btn-ghost"
               >
                 Continue to Resolution Report <ArrowRight size={15} />
@@ -459,7 +482,7 @@ export default function CasePage() {
                       <span className="muted text-xs">({d.doc_type} · {(d.size_bytes / 1024).toFixed(1)} KB)</span>
                     </div>
                     <div className="flex items-center gap-3">
-                      <button onClick={() => void downloadDocument(d.id, d.filename)} aria-label={`Download ${d.filename}`} className="text-brand hover:underline text-xs">
+                      <button onClick={() => void downloadDocument(d.id, d.filename)} aria-label={`Download ${d.filename}`} className="text-brand hover:underline text-xs dark:text-blue-300">
                         <Download size={14} />
                       </button>
                       <button onClick={() => runAction(`del-${d.id}`, () => api.deleteDocument(id, d.id), `Removed ${d.filename}`)} aria-label={`Delete ${d.filename}`} className="text-red-500 hover:underline text-xs">
@@ -482,6 +505,7 @@ export default function CasePage() {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -8 }}
           transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+          onAnimationComplete={() => focusStageHeadingAfterTransition("report")}
           className="space-y-6"
         >
           {/* C. Prominent AI Resolution Recommendation Card */}
@@ -518,7 +542,7 @@ export default function CasePage() {
 
             <div className="card p-5 space-y-2 text-sm">
               <div className="flex items-center justify-between">
-                <h3 className="font-semibold flex items-center gap-1.5"><Gauge size={15} className="text-brand" /> Case Preparation Score</h3>
+                <h3 className="font-semibold flex items-center gap-1.5"><Gauge size={15} className="text-brand dark:text-blue-300" /> Case Preparation Score</h3>
                 <span className="text-xl font-bold">{c.readiness}/100</span>
               </div>
               <p className="muted text-xs">Measures documentation readiness, not probability of winning.</p>
@@ -612,7 +636,7 @@ export default function CasePage() {
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <Icon size={18} className="text-brand" />
+                      <Icon size={18} className="text-brand dark:text-blue-300" />
                       {isRec && <span className="rounded-full bg-teal/15 px-2 py-0.5 text-[11px] font-semibold text-teal-700 dark:text-teal">Recommended</span>}
                     </div>
                     <div className="mt-2 font-semibold text-sm">{opt.title}</div>
@@ -640,10 +664,10 @@ export default function CasePage() {
                 return (
                   <button
                     key={ch.key}
-                    onClick={() => openWizard(ch.key)}
+                    onClick={(event) => openWizard(ch.key, event.detail === 0)}
                     className="flex items-start gap-3 rounded-2xl border border-slate-500 p-4 text-left transition hover:border-brand hover:bg-brand/5 dark:border-slate-500"
                   >
-                    <div className="rounded-xl bg-brand/10 p-2.5 text-brand"><Icon size={20} /></div>
+                    <div className="rounded-xl bg-brand/10 p-2.5 text-brand dark:text-blue-300"><Icon size={20} /></div>
                     <div>
                       <div className="font-semibold text-sm">{ch.title}</div>
                       <p className="muted mt-1 text-xs">{ch.desc}</p>
@@ -664,6 +688,7 @@ export default function CasePage() {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -8 }}
           transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+          onAnimationComplete={() => focusStageHeadingAfterTransition("wizard")}
           className="card p-6 space-y-5"
         >
           <div className="flex items-center justify-between">
@@ -671,7 +696,7 @@ export default function CasePage() {
               <div className="eyebrow">Guided Action Wizard · {contactMethod.toUpperCase()}</div>
               <h2 ref={stageHeadingRef} tabIndex={-1} className="mt-1 text-xl font-bold">Step {wizardStep} of 6</h2>
             </div>
-            <button onClick={() => setStage("report")} className="btn-ghost px-3 py-1.5 text-xs">
+            <button onClick={(event) => setJourneyStage("report", event.detail === 0)} className="btn-ghost px-3 py-1.5 text-xs">
               <ArrowLeft size={14} /> Back to Report
             </button>
           </div>
@@ -754,7 +779,7 @@ export default function CasePage() {
 
           {wizardStep === 5 && (
             <div className="space-y-4">
-              <h3 className="font-semibold flex items-center gap-2"><Lock size={16} className="text-brand" /> Step 5 — Explicit Human Approval</h3>
+              <h3 className="font-semibold flex items-center gap-2"><Lock size={16} className="text-brand dark:text-blue-300" /> Step 5 — Explicit Human Approval</h3>
               <label className="flex items-start gap-2.5 rounded-xl border border-slate-500 p-4 text-sm dark:border-slate-500">
                 <input type="checkbox" checked={approvedChecked} onChange={(e) => setApprovedChecked(e.target.checked)} className="mt-1" />
                 <span>I have reviewed the exact recipient, message, and attachments, and I approve ClaimPilot to prepare/dispatch this complaint.</span>
@@ -848,13 +873,14 @@ export default function CasePage() {
                   </div>
                 </div>
                 <button
-                  onClick={async () => {
+                  onClick={async (event) => {
+                    const shouldFocusHeading = event.detail === 0;
                     await runAction(
                       "rec-sub",
                       () => api.recordSubmission(id, { channel: contactMethod, recipient, reference_number: refNumber, notes: subNotes }),
                       "Submission recorded."
                     );
-                    setStage("progress");
+                    setJourneyStage("progress", shouldFocusHeading);
                   }}
                   disabled={busy !== null}
                   className="btn-primary"
@@ -875,6 +901,7 @@ export default function CasePage() {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -8 }}
           transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+          onAnimationComplete={() => focusStageHeadingAfterTransition("progress")}
           className="space-y-6"
         >
           {nba && (
@@ -907,7 +934,7 @@ export default function CasePage() {
           </div>
 
           <div className="card p-5 space-y-3">
-            <h2 className="font-semibold flex items-center gap-2"><MessageSquare size={16} className="text-brand" /> Seller Response & AI Analysis</h2>
+            <h2 className="font-semibold flex items-center gap-2"><MessageSquare size={16} className="text-brand dark:text-blue-300" /> Seller Response & AI Analysis</h2>
             <p id="response-help" className="muted text-xs">Waiting for seller response? Paste their reply below when it arrives.</p>
             <label htmlFor="response-sender" className="block text-sm font-medium">Sender</label>
             <input id="response-sender" value={respSender} onChange={(e) => setRespSender(e.target.value)} aria-describedby="response-help" className="input mt-0 text-xs" />
@@ -929,7 +956,7 @@ export default function CasePage() {
               <div key={r.id} className="rounded-xl border border-slate-200 p-4 text-xs space-y-2 dark:border-white/10">
                 <div className="flex justify-between font-semibold">
                   <span>What the seller said ({r.sender}):</span>
-                  <span className="uppercase text-brand">{r.outcome_detected}</span>
+                  <span className="uppercase text-brand dark:text-blue-300">{r.outcome_detected}</span>
                 </div>
                 <p className="muted">{r.raw_text}</p>
                 {r.analysis_json?.summary && (

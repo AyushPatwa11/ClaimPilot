@@ -2,7 +2,6 @@
 import io
 import json
 import urllib.request
-import urllib.error
 import uuid
 
 from reportlab.pdfgen import canvas
@@ -60,13 +59,22 @@ def main():
     assert health["status"] == "ok"
 
     # 1. Create an isolated user and authenticate protected requests.
-    account = api_json(
+    email = f"e2e-{uuid.uuid4().hex}@example.test"
+    api_json(
         "POST",
         "/api/auth/register",
         {
-            "email": f"e2e-{uuid.uuid4().hex}@example.test",
+            "email": email,
             "password": "E2eTestPassword123!",
             "full_name": "E2E Test",
+        },
+    )
+    account = api_json(
+        "POST",
+        "/api/auth/login",
+        {
+            "email": email,
+            "password": "E2eTestPassword123!",
         },
     )
     ACCESS_TOKEN = account["access_token"]

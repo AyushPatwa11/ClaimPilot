@@ -36,7 +36,10 @@ from app.services.auth import (
     verify_password,
 )
 from app.services.storage import CHUNK_SIZE, resolve_storage_path, save_upload
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from app.routers.auth import router as auth_router
+from app.services import rate_limit
+from app.services.rate_limit import RateLimitPolicy
 
 
 class ChunkedUpload:
@@ -94,8 +97,13 @@ class TestSecurityHardening(unittest.TestCase):
             "/api/auth/register",
             json={"email": email, "password": "Password123!", "full_name": "Security Test"},
         )
-        self.assertEqual(response.status_code, 201, response.text)
-        result = response.json()
+        self.assertEqual(response.status_code, 202, response.text)
+        login = self.client.post(
+            "/api/auth/login",
+            json={"email": email, "password": "Password123!"},
+        )
+        self.assertEqual(login.status_code, 200, login.text)
+        result = login.json()
         return result, {"Authorization": f"Bearer {result['access_token']}"}
 
     def _case(self, headers: dict) -> str:
@@ -112,6 +120,17 @@ class TestSecurityHardening(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()["id"]
+
+    def _auth_client_for_ip(self, ip_address: str) -> TestClient:
+        test_app = FastAPI()
+        test_app.include_router(auth_router)
+
+        @test_app.middleware("http")
+        async def set_client_ip(request, call_next):
+            request.scope["client"] = (ip_address, 12345)
+            return await call_next(request)
+
+        return TestClient(test_app)
 
     def test_demo_header_is_disabled_by_default(self):
         configured = os.environ.pop("ALLOW_DEMO_HEADER", None)
@@ -148,6 +167,8 @@ class TestSecurityHardening(unittest.TestCase):
                 app_env="production",
                 allow_demo_header=False,
                 auth_secret="dev-claimpilot-secret-change-in-production",
+                database_url="postgresql://database.example.test/claimpilot",
+                forwarded_allow_ips="127.0.0.1",
             )
         with self.assertRaises(ValidationError):
             Settings(
@@ -155,12 +176,42 @@ class TestSecurityHardening(unittest.TestCase):
                 app_env="production",
                 allow_demo_header=False,
                 auth_secret="too-short",
+                database_url="postgresql://database.example.test/claimpilot",
+                forwarded_allow_ips="127.0.0.1",
+            )
+        with self.assertRaises(ValidationError):
+            Settings(
+                _env_file=None,
+                app_env="production",
+                allow_demo_header=False,
+                auth_secret=strong_secret,
+                database_url="sqlite:///./claimpilot.db",
+                forwarded_allow_ips="127.0.0.1",
+            )
+        with self.assertRaises(ValidationError):
+            Settings(
+                _env_file=None,
+                app_env="production",
+                allow_demo_header=False,
+                auth_secret=strong_secret,
+                database_url="postgresql://database.example.test/claimpilot",
+            )
+        with self.assertRaises(ValidationError):
+            Settings(
+                _env_file=None,
+                app_env="production",
+                allow_demo_header=False,
+                auth_secret=strong_secret,
+                database_url="postgresql://database.example.test/claimpilot",
+                forwarded_allow_ips="*",
             )
         settings_obj = Settings(
             _env_file=None,
             app_env="production",
             allow_demo_header=False,
             auth_secret=strong_secret,
+            database_url="postgresql://database.example.test/claimpilot",
+            forwarded_allow_ips="127.0.0.1",
         )
         self.assertEqual(settings_obj.app_env, "production")
 
@@ -259,6 +310,7 @@ class TestSecurityHardening(unittest.TestCase):
     def test_password_login_failures_are_generic(self):
         wrong_password_email = f"wrong-{uuid.uuid4().hex}@example.test"
         malformed_hash_email = f"malformed-{uuid.uuid4().hex}@example.test"
+        unknown_email = f"unknown-{uuid.uuid4().hex}@example.test"
         with SessionLocal() as db:
             db.add(Profile(id=str(uuid.uuid4()), email=wrong_password_email, password_hash=hash_password("correct")))
             db.add(Profile(id=str(uuid.uuid4()), email=malformed_hash_email, password_hash="malformed"))
@@ -271,10 +323,116 @@ class TestSecurityHardening(unittest.TestCase):
             "/api/auth/login",
             json={"email": malformed_hash_email, "password": "anything"},
         )
+        unknown = self.client.post(
+            "/api/auth/login",
+            json={"email": unknown_email, "password": "anything"},
+        )
         self.assertEqual(wrong.status_code, 401)
         self.assertEqual(malformed.status_code, 401)
+        self.assertEqual(unknown.status_code, 401)
         self.assertEqual(wrong.json()["detail"], "Invalid email or password")
         self.assertEqual(malformed.json()["detail"], "Invalid email or password")
+        self.assertEqual(unknown.json()["detail"], "Invalid email or password")
+
+    def test_registration_responses_do_not_reveal_existing_accounts(self):
+        email = f"registration-enumeration-{uuid.uuid4().hex}@example.test"
+        payload = {"email": email, "password": "Password123!", "full_name": "New Account"}
+        first = self.client.post("/api/auth/register", json=payload)
+        duplicate = self.client.post(
+            "/api/auth/register",
+            json={**payload, "password": "DifferentPassword123!"},
+        )
+
+        self.assertEqual(first.status_code, 202)
+        self.assertEqual(duplicate.status_code, 202)
+        self.assertEqual(first.json(), duplicate.json())
+        self.assertNotIn("access_token", first.json())
+        with SessionLocal() as db:
+            profile = db.query(Profile).filter(Profile.email == email).one()
+            self.assertTrue(verify_password("Password123!", profile.password_hash))
+
+    def test_login_limits_are_shared_across_instances_and_email_scoped(self):
+        email = f"rate-limit-known-{uuid.uuid4().hex}@example.test"
+        unknown_email = f"rate-limit-unknown-{uuid.uuid4().hex}@example.test"
+        with SessionLocal() as db:
+            db.add(Profile(id=str(uuid.uuid4()), email=email, password_hash=hash_password("correct")))
+            db.commit()
+
+        client_one = self._auth_client_for_ip("198.51.100.41")
+        client_two = self._auth_client_for_ip("198.51.100.42")
+        policies = {
+            "email": RateLimitPolicy(max_requests=1, window_seconds=60),
+            "ip": RateLimitPolicy(max_requests=100, window_seconds=60),
+        }
+
+        with patch.dict(rate_limit.AUTH_RATE_LIMITS, {"login": policies}):
+            with client_one, client_two:
+                unknown_first = client_one.post(
+                    "/api/auth/login",
+                    json={"email": unknown_email, "password": "incorrect"},
+                )
+                known_first = client_two.post(
+                    "/api/auth/login",
+                    json={"email": email, "password": "incorrect"},
+                )
+                unknown_limited = client_two.post(
+                    "/api/auth/login",
+                    json={"email": unknown_email, "password": "incorrect"},
+                )
+                known_limited = client_one.post(
+                    "/api/auth/login",
+                    json={"email": email, "password": "incorrect"},
+                )
+                isolated_email = client_one.post(
+                    "/api/auth/login",
+                    json={"email": f"isolated-{uuid.uuid4().hex}@example.test", "password": "incorrect"},
+                )
+
+        self.assertEqual(unknown_first.status_code, 401)
+        self.assertEqual(known_first.status_code, 401)
+        self.assertEqual(unknown_limited.status_code, 429)
+        self.assertEqual(known_limited.status_code, 429)
+        self.assertEqual(unknown_limited.json(), known_limited.json())
+        self.assertGreaterEqual(int(unknown_limited.headers["Retry-After"]), 1)
+        self.assertEqual(isolated_email.status_code, 401)
+
+    def test_registration_rate_limit_is_shared_by_source_ip(self):
+        client_one = self._auth_client_for_ip("198.51.100.51")
+        client_two = self._auth_client_for_ip("198.51.100.51")
+        client_three = self._auth_client_for_ip("198.51.100.52")
+        policies = {
+            "email": RateLimitPolicy(max_requests=100, window_seconds=60),
+            "ip": RateLimitPolicy(max_requests=1, window_seconds=60),
+        }
+
+        with patch.dict(rate_limit.AUTH_RATE_LIMITS, {"register": policies}):
+            with client_one, client_two, client_three:
+                first = client_one.post(
+                    "/api/auth/register",
+                    json={
+                        "email": f"register-limit-one-{uuid.uuid4().hex}@example.test",
+                        "password": "Password123!",
+                    },
+                )
+                limited = client_two.post(
+                    "/api/auth/register",
+                    json={
+                        "email": f"register-limit-two-{uuid.uuid4().hex}@example.test",
+                        "password": "Password123!",
+                    },
+                )
+                isolated_ip = client_three.post(
+                    "/api/auth/register",
+                    json={
+                        "email": f"register-limit-three-{uuid.uuid4().hex}@example.test",
+                        "password": "Password123!",
+                    },
+                )
+
+        self.assertEqual(first.status_code, 202)
+        self.assertEqual(limited.status_code, 429)
+        self.assertGreaterEqual(int(limited.headers["Retry-After"]), 1)
+        self.assertEqual(isolated_ip.status_code, 202)
 
     def test_cross_user_case_and_document_download_are_denied(self):
         _, owner_headers = self._register("owner")

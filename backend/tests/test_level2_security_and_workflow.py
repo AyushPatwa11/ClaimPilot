@@ -33,8 +33,10 @@ class TestClaimPilotLevel2(unittest.TestCase):
 
     def _register(self, email: str) -> dict:
         r = self.client.post("/api/auth/register", json={"email": email, "password": "Password123!", "full_name": email})
-        self.assertEqual(r.status_code, 201)
-        return r.json()
+        self.assertEqual(r.status_code, 202)
+        login = self.client.post("/api/auth/login", json={"email": email, "password": "Password123!"})
+        self.assertEqual(login.status_code, 200)
+        return login.json()
 
     def test_01_auth_and_cross_user_isolation(self):
         # Unauthenticated request rejected when ALLOW_DEMO_HEADER=false
