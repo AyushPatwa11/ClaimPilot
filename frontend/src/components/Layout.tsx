@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { ExternalLink, Menu, Moon, Plane, Sun, X } from "lucide-react";
 import { useTheme } from "../theme";
@@ -10,10 +10,16 @@ const LINKS = [
 
 function ThemeToggle() {
   const { theme, toggle } = useTheme();
+  const isDark = theme === "dark";
   return (
-    <button onClick={toggle} aria-label="Toggle theme" title="Toggle light / dark theme"
-      className="grid h-9 w-9 place-items-center rounded-lg border border-slate-300 hover:bg-slate-100 dark:border-white/15 dark:hover:bg-white/10">
-      {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+    <button
+      onClick={toggle}
+      aria-label={`Switch to ${isDark ? "light" : "dark"} theme`}
+      aria-pressed={isDark}
+      title={`Switch to ${isDark ? "light" : "dark"} theme`}
+      className="grid h-9 w-9 place-items-center rounded-lg border border-slate-500 hover:bg-slate-100 dark:border-slate-500 dark:hover:bg-white/10"
+    >
+      {isDark ? <Sun size={16} /> : <Moon size={16} />}
     </button>
   );
 }
@@ -22,11 +28,45 @@ export function Layout({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const { pathname, hash } = useLocation();
   const { user, logout } = useAuth();
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const previousPathname = useRef(pathname);
+  const routeTitle = pathname === "/"
+    ? "Home"
+    : pathname === "/auth"
+      ? "Account"
+      : pathname === "/dashboard"
+        ? "Dashboard"
+        : pathname === "/new"
+          ? "New case"
+          : pathname.startsWith("/cases/")
+            ? "Case details"
+            : "Page not found";
+
   useEffect(() => { setOpen(false); }, [pathname, hash]);
   useEffect(() => {
-    if (hash) setTimeout(() => document.querySelector(hash)?.scrollIntoView({ behavior: "smooth" }), 50);
-    else window.scrollTo(0, 0);
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        menuButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [open]);
+  useEffect(() => {
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    if (hash) setTimeout(() => document.querySelector(hash)?.scrollIntoView({ behavior }), 50);
+    else window.scrollTo({ top: 0, behavior });
   }, [pathname, hash]);
+  useEffect(() => {
+    document.title = `${routeTitle} | ClaimPilot`;
+    if (previousPathname.current !== pathname) {
+      previousPathname.current = pathname;
+      requestAnimationFrame(() => mainRef.current?.focus({ preventScroll: true }));
+    }
+  }, [pathname, routeTitle]);
 
   return (
     <div className="min-h-screen font-sans">
@@ -36,7 +76,7 @@ export function Layout({ children }: { children: ReactNode }) {
             <span className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-brand to-violet text-white"><Plane size={16} /></span>
             ClaimPilot
           </Link>
-          <nav className="hidden items-center gap-1 text-sm font-medium md:flex">
+          <nav aria-label="Primary" className="hidden items-center gap-1 text-sm font-medium md:flex">
             {LINKS.map(([l, to]) => <Link key={l} to={to} className="rounded-lg px-3 py-2 hover:bg-slate-100 dark:hover:bg-white/10">{l}</Link>)}
             <NavLink to="/dashboard" className="rounded-lg px-3 py-2 hover:bg-slate-100 dark:hover:bg-white/10">Dashboard</NavLink>
             {user ? (
@@ -53,13 +93,24 @@ export function Layout({ children }: { children: ReactNode }) {
               <Link to="/auth" className="btn-ghost hidden sm:inline-flex">Sign in</Link>
             )}
             <Link to="/new" className="btn-primary hidden sm:inline-flex">Start a Resolution</Link>
-            <button className="grid h-9 w-9 place-items-center rounded-lg border border-slate-300 md:hidden dark:border-white/15" onClick={() => setOpen(!open)} aria-label="Menu">
+            <button
+              ref={menuButtonRef}
+              className="grid h-9 w-9 place-items-center rounded-lg border border-slate-500 md:hidden dark:border-slate-500"
+              onClick={() => setOpen((isOpen) => !isOpen)}
+              aria-label={open ? "Close navigation menu" : "Open navigation menu"}
+              aria-expanded={open}
+              aria-controls="mobile-primary-navigation"
+            >
               {open ? <X size={16} /> : <Menu size={16} />}
             </button>
           </div>
         </div>
-        {open && (
-          <div className="space-y-1 border-t border-slate-200 p-3 md:hidden dark:border-white/10">
+        <nav
+          id="mobile-primary-navigation"
+          aria-label="Mobile primary"
+          hidden={!open}
+          className="space-y-1 border-t border-slate-200 p-3 md:hidden dark:border-white/10"
+        >
             {LINKS.map(([l, to]) => <Link key={l} to={to} className="block rounded-lg px-3 py-2 hover:bg-slate-100 dark:hover:bg-white/10">{l}</Link>)}
             <Link to="/dashboard" className="block rounded-lg px-3 py-2 hover:bg-slate-100 dark:hover:bg-white/10">Dashboard</Link>
             {user ? (
@@ -68,10 +119,9 @@ export function Layout({ children }: { children: ReactNode }) {
               <Link to="/auth" className="block rounded-lg px-3 py-2 hover:bg-slate-100 dark:hover:bg-white/10">Sign in</Link>
             )}
             <Link to="/new" className="btn-primary w-full">Start a Resolution</Link>
-          </div>
-        )}
+        </nav>
       </header>
-      <main>{children}</main>
+      <main ref={mainRef} tabIndex={-1}>{children}</main>
       <footer className="border-t border-slate-200 bg-white dark:border-white/10 dark:bg-surface">
         <div className="mx-auto grid max-w-6xl gap-8 px-4 py-12 md:grid-cols-4">
           <div className="md:col-span-2">

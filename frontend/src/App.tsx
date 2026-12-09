@@ -1,5 +1,6 @@
 import { ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { MotionConfig } from "framer-motion";
 import { Layout } from "./components/Layout";
 import { useAuth } from "./auth";
 import AuthPage from "./pages/AuthPage";
@@ -16,15 +17,17 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
 
 export default function App() {
   return (
-    <Layout>
-      <Routes>
-        <Route path="/" element={<Landing />} />
-        <Route path="/auth" element={<AuthPage />} />
-        <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-        <Route path="/new" element={<ProtectedRoute><NewCase /></ProtectedRoute>} />
-        <Route path="/cases/:id" element={<ProtectedRoute><CasePage /></ProtectedRoute>} />
-        <Route path="*" element={<div className="p-10 text-center">Page not found.</div>} />
-      </Routes>
-    </Layout>
+    <MotionConfig reducedMotion="user">
+      <Layout>
+        <Routes>
+          <Route path="/" element={<Landing />} />
+          <Route path="/auth" element={<AuthPage />} />
+          <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+          <Route path="/new" element={<ProtectedRoute><NewCase /></ProtectedRoute>} />
+          <Route path="/cases/:id" element={<ProtectedRoute><CasePage /></ProtectedRoute>} />
+          <Route path="*" element={<div className="p-10 text-center"><h1 tabIndex={-1}>Page not found.</h1></div>} />
+        </Routes>
+      </Layout>
+    </MotionConfig>
   );
 }

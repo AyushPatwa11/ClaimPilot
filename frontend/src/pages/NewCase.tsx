@@ -37,9 +37,10 @@ export default function NewCase() {
   }
 
   return (
-    <form onSubmit={submit} className="card mx-auto my-10 max-w-2xl space-y-4 p-6 sm:p-8">
+    <form onSubmit={submit} aria-busy={busy} className="card mx-auto my-10 max-w-2xl space-y-4 p-6 sm:p-8">
       <h1 className="text-2xl font-bold">New Case</h1>
       <p className="muted text-sm">Tell us what happened. Never include OTPs, card numbers or passwords here.</p>
+      {busy && <p role="status" className="sr-only">Creating case…</p>}
       <label className="block text-sm font-medium">Complaint type
         <select name="complaint_type" className={field} required>
           {TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -61,7 +62,7 @@ export default function NewCase() {
       </label>
       <label className="block text-sm font-medium">Desired outcome
         <input name="desired_outcome" className={field} maxLength={1000} /></label>
-      {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-400/10 dark:text-red-300">{error}</p>}
+      {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-400/10 dark:text-red-300">{error}</p>}
       <div className="flex gap-3">
         <button type="submit" disabled={busy} className="btn-primary">
           {busy ? "Creating…" : "Create Case"}

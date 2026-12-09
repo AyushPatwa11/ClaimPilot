@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -94,6 +94,7 @@ export default function CasePage() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(false);
+  const stageHeadingRef = useRef<HTMLHeadingElement>(null);
 
   // Upload state
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -123,6 +124,10 @@ export default function CasePage() {
   const [fupTitle, setFupTitle] = useState("Follow up if no seller response");
   const [fupDate, setFupDate] = useState("");
 
+  useEffect(() => {
+    requestAnimationFrame(() => stageHeadingRef.current?.focus({ preventScroll: true }));
+  }, [stage, wizardStep]);
+
   const load = useCallback(async (autoStage = false) => {
     try {
       const data = await api.workspace(id);
@@ -140,6 +145,7 @@ export default function CasePage() {
       }
       setError("");
     } catch (e) {
+      setNotice("");
       setError((e as Error).message);
     }
   }, [id, respSender]);
@@ -151,7 +157,7 @@ export default function CasePage() {
   async function runAction(name: string, fn: () => Promise<unknown>, msg: string) {
     setBusy(name);
     setError("");
-    setNotice("");
+    setNotice("Updating your case…");
     try {
       await fn();
       await load();
@@ -190,6 +196,7 @@ export default function CasePage() {
     if (!selectedFile) return;
     setUploadErr("");
     setUploadPct(0);
+    setNotice(`Uploading ${selectedFile.name}.`);
     try {
       await uploadDocument(id, selectedFile, docType, setUploadPct);
       const name = selectedFile.name;
@@ -199,6 +206,7 @@ export default function CasePage() {
       await load();
     } catch (err) {
       setUploadPct(null);
+      setNotice("");
       setUploadErr((err as Error).message);
     }
   }
@@ -267,6 +275,7 @@ export default function CasePage() {
     if (!ws || !contactMethod) return;
     setBusy("dispatch");
     setError("");
+    setNotice("Preparing your approved complaint…");
     try {
       let claimAct = ws.actions.find((a) => a.kind === "claim_request");
       if (!claimAct) {
@@ -283,7 +292,9 @@ export default function CasePage() {
       setWizardResult(execRes);
       setWizardStep(6);
       await load();
+      setNotice("Complaint approved and prepared.");
     } catch (e) {
+      setNotice("");
       setError((e as Error).message);
     } finally {
       setBusy(null);
@@ -292,12 +303,12 @@ export default function CasePage() {
 
   if (error && !ws) {
     return (
-      <div className="p-10 text-center text-red-600">
+      <div role="alert" className="p-10 text-center text-red-600">
         {error} <Link to="/dashboard" className="underline">Back</Link>
       </div>
     );
   }
-  if (!ws) return <div className="muted p-10 text-center">Loading ClaimPilot…</div>;
+  if (!ws) return <div role="status" className="muted p-10 text-center">Loading case details…</div>;
 
   const { case: c, next_best_action: nba, documents, evidence, policy_clauses, questions, contradictions, actions, submissions, responses, followup_jobs, events, readiness_detail } = ws;
   const openQuestions = questions.filter((q) => q.status === "open");
@@ -346,10 +357,11 @@ export default function CasePage() {
                 if (s.key === "wizard" && !contactMethod) openWizard("email");
                 else setStage(s.key);
               }}
+              aria-current={stage === s.key ? "step" : undefined}
               className={`rounded-xl px-3 py-2 text-left text-xs font-semibold transition ${
                 stage === s.key
                   ? "bg-brand text-white"
-                  : "border border-slate-200 bg-white text-navy hover:bg-slate-100 dark:border-white/10 dark:bg-navy dark:text-slate-200"
+                  : "border border-slate-500 bg-white text-navy hover:bg-slate-100 dark:border-slate-500 dark:bg-navy dark:text-slate-200"
               }`}
             >
               {s.label}
@@ -357,8 +369,8 @@ export default function CasePage() {
           ))}
         </div>
 
-        {error && <div className="mt-4 rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-700 dark:border-red-400/30 dark:bg-red-400/10 dark:text-red-300">{error}</div>}
-        {notice && <div className="mt-4 rounded-xl border border-teal/40 bg-teal/10 p-3 text-sm text-teal-800 dark:text-teal">{notice}</div>}
+        {error && <div role="alert" className="mt-4 rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-700 dark:border-red-400/30 dark:bg-red-400/10 dark:text-red-300">{error}</div>}
+        {notice && <div role="status" className="mt-4 rounded-xl border border-teal/40 bg-teal/10 p-3 text-sm text-teal-800 dark:text-teal">{notice}</div>}
       </div>
 
       {/* STAGE 1: DOCUMENTS & AI INVESTIGATION */}
@@ -373,20 +385,46 @@ export default function CasePage() {
           className="space-y-6"
         >
           <form onSubmit={handleUpload} className="card space-y-3 p-6">
-            <h2 className="text-lg font-bold">Upload your supporting documents</h2>
-            <p className="muted text-sm">Upload your invoice, warranty policy, service report, or support chats (PDF, PNG, JPG, TXT).</p>
+            <h2 ref={stageHeadingRef} tabIndex={-1} className="text-lg font-bold">Upload your supporting documents</h2>
+            <p id="document-instructions" className="muted text-sm">Upload an invoice, warranty policy, service report, support chat, photo, or text file (PDF, PNG, JPG, WebP, or TXT).</p>
             <div className="grid gap-3 sm:grid-cols-3">
-              <select value={docType} onChange={(e) => setDocType(e.target.value)} className="input mt-0">
-                {DOC_TYPE_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-              </select>
-              <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt" onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)} className="input mt-0 sm:col-span-2" />
+              <div>
+                <label htmlFor="document-type" className="block text-sm font-medium">Document type</label>
+                <select id="document-type" value={docType} onChange={(e) => setDocType(e.target.value)} aria-describedby="document-type-help" className="input mt-1">
+                  {DOC_TYPE_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select>
+                <p id="document-type-help" className="sr-only">Choose the category that best describes this file.</p>
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="document-file" className="block text-sm font-medium">Supporting document</label>
+                <input
+                  id="document-file"
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.webp,.txt"
+                  onChange={(e) => {
+                    setSelectedFile(e.target.files?.[0] ?? null);
+                    setUploadErr("");
+                  }}
+                  aria-invalid={uploadErr ? true : undefined}
+                  aria-describedby={uploadErr ? "document-instructions upload-error" : "document-instructions"}
+                  className="input mt-1"
+                />
+              </div>
             </div>
             {uploadPct !== null && (
-              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/10">
+              <div
+                role="progressbar"
+                aria-label="Document upload progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={uploadPct}
+                aria-valuetext={`${uploadPct}% uploaded`}
+                className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/10"
+              >
                 <div className="h-full bg-teal transition-all" style={{ width: `${uploadPct}%` }} />
               </div>
             )}
-            {uploadErr && <div className="text-xs text-red-600">{uploadErr}</div>}
+            {uploadErr && <div id="upload-error" role="alert" className="text-xs text-red-600 dark:text-red-300">{uploadErr}</div>}
             <div className="flex flex-wrap gap-3">
               <button type="submit" disabled={!selectedFile || uploadPct !== null} className="btn-ghost">
                 <Upload size={15} /> {uploadPct !== null ? `Uploading ${uploadPct}%…` : "Upload Document"}
@@ -451,7 +489,7 @@ export default function CasePage() {
             <div className="eyebrow flex items-center gap-1.5">
               <Sparkles size={14} /> AI Resolution Recommendation
             </div>
-            <h2 className="mt-2 text-xl font-bold">
+            <h2 ref={stageHeadingRef} tabIndex={-1} className="mt-2 text-xl font-bold">
               Based on your documents and the investigation, ClaimPilot recommends: {aiRecommendedKey}
             </h2>
             <p className="muted mt-2 text-sm">
@@ -504,11 +542,14 @@ export default function CasePage() {
               <h3 className="font-semibold">Quick Clarifications Before Contacting Seller</h3>
               {openQuestions.map((q) => (
                 <div key={q.id} className="space-y-1.5 text-sm">
-                  <div className="font-medium">{q.question}</div>
+                  <label htmlFor={`answer-${q.id}`} className="block font-medium">{q.question}</label>
+                  <p id={`answer-help-${q.id}`} className="muted text-xs">{q.reason}</p>
                   <div className="flex gap-2">
                     <input
+                      id={`answer-${q.id}`}
                       value={answerDrafts[q.id] ?? ""}
                       onChange={(e) => setAnswerDrafts({ ...answerDrafts, [q.id]: e.target.value })}
+                      aria-describedby={`answer-help-${q.id}`}
                       placeholder="Your answer..."
                       className="input mt-0"
                     />
@@ -524,12 +565,15 @@ export default function CasePage() {
               ))}
               {openContradictions.map((con) => (
                 <div key={con.id} className="rounded-xl border border-red-200 p-3 text-xs space-y-2">
-                  <div className="font-semibold text-red-600">Conflict: {con.topic}</div>
-                  <div>{con.source_a}: <strong>{con.value_a}</strong> vs {con.source_b}: <strong>{con.value_b}</strong></div>
+                  <div className="font-semibold text-red-600 dark:text-red-300">Conflict: {con.topic}</div>
+                  <div id={`conflict-context-${con.id}`}>{con.source_a}: <strong>{con.value_a}</strong> vs {con.source_b}: <strong>{con.value_b}</strong></div>
+                  <label htmlFor={`contradiction-${con.id}`} className="block font-medium">Correct value for {con.topic}</label>
                   <div className="flex gap-2">
                     <input
+                      id={`contradiction-${con.id}`}
                       value={contradictionDrafts[con.id] ?? con.value_a}
                       onChange={(e) => setContradictionDrafts({ ...contradictionDrafts, [con.id]: e.target.value })}
+                      aria-describedby={`conflict-context-${con.id}`}
                       className="input mt-0"
                     />
                     <button
@@ -559,11 +603,12 @@ export default function CasePage() {
                   <button
                     key={opt.key}
                     onClick={() => runAction(`sol-${opt.key}`, () => api.selectSolution(id, opt.key), `Selected "${opt.title}" and updated your complaint draft.`)}
+                    aria-pressed={isSelected}
                     disabled={busy !== null}
                     className={`rounded-2xl border p-4 text-left transition ${
                       isSelected
                         ? "border-brand bg-brand/10 ring-2 ring-brand/30"
-                        : "border-slate-200 hover:border-brand/50 dark:border-white/10"
+                        : "border-slate-500 hover:border-brand/50 dark:border-slate-500"
                     }`}
                   >
                     <div className="flex items-center justify-between">
@@ -596,7 +641,7 @@ export default function CasePage() {
                   <button
                     key={ch.key}
                     onClick={() => openWizard(ch.key)}
-                    className="flex items-start gap-3 rounded-2xl border border-slate-200 p-4 text-left transition hover:border-brand hover:bg-brand/5 dark:border-white/10"
+                    className="flex items-start gap-3 rounded-2xl border border-slate-500 p-4 text-left transition hover:border-brand hover:bg-brand/5 dark:border-slate-500"
                   >
                     <div className="rounded-xl bg-brand/10 p-2.5 text-brand"><Icon size={20} /></div>
                     <div>
@@ -624,7 +669,7 @@ export default function CasePage() {
           <div className="flex items-center justify-between">
             <div>
               <div className="eyebrow">Guided Action Wizard · {contactMethod.toUpperCase()}</div>
-              <h2 className="mt-1 text-xl font-bold">Step {wizardStep} of 6</h2>
+              <h2 ref={stageHeadingRef} tabIndex={-1} className="mt-1 text-xl font-bold">Step {wizardStep} of 6</h2>
             </div>
             <button onClick={() => setStage("report")} className="btn-ghost px-3 py-1.5 text-xs">
               <ArrowLeft size={14} /> Back to Report
@@ -634,13 +679,14 @@ export default function CasePage() {
           {wizardStep === 1 && (
             <div className="space-y-3">
               <h3 className="font-semibold">Step 1 — Select Contact</h3>
-              <p className="muted text-xs">
+              <p id="recipient-instructions" className="muted text-xs">
                 {contactMethod === "email" && "Confirm the seller's official support email address."}
                 {contactMethod === "whatsapp" && "Enter the seller's verified WhatsApp support number (with country code, e.g. 91XXXXXXXXXX)."}
                 {contactMethod === "website" && "Confirm the official support or consumer portal URL."}
                 {contactMethod === "manual" && "Confirm the seller or channel you will submit to."}
               </p>
-              <input value={recipient} onChange={(e) => setRecipient(e.target.value)} className="input" placeholder="Recipient / URL / Number" />
+              <label htmlFor="wizard-recipient" className="block text-sm font-medium">Recipient, official URL, or number</label>
+              <input id="wizard-recipient" value={recipient} onChange={(e) => setRecipient(e.target.value)} aria-describedby="recipient-instructions" className="input mt-0" />
               <button onClick={() => setWizardStep(2)} className="btn-primary">Next: Prepare Complaint <ArrowRight size={15} /></button>
             </div>
           )}
@@ -648,10 +694,15 @@ export default function CasePage() {
           {wizardStep === 2 && (
             <div className="space-y-3">
               <h3 className="font-semibold">Step 2 — Prepare Complaint</h3>
+              <p id="complaint-message-help" className="muted text-xs">Review and edit the complaint message before continuing.</p>
               {contactMethod === "email" && (
-                <input value={subject} onChange={(e) => setSubject(e.target.value)} className="input" placeholder="Subject" />
+                <div>
+                  <label htmlFor="wizard-subject" className="block text-sm font-medium">Email subject</label>
+                  <input id="wizard-subject" value={subject} onChange={(e) => setSubject(e.target.value)} aria-describedby="complaint-message-help" className="input mt-1" />
+                </div>
               )}
-              <textarea rows={7} value={messageBody} onChange={(e) => setMessageBody(e.target.value)} className="input" />
+              <label htmlFor="wizard-message" className="block text-sm font-medium">Complaint message</label>
+              <textarea id="wizard-message" rows={7} value={messageBody} onChange={(e) => setMessageBody(e.target.value)} aria-describedby="complaint-message-help" className="input mt-1" />
               <div className="flex gap-2">
                 <button onClick={() => setWizardStep(1)} className="btn-ghost">Back</button>
                 <button onClick={() => setWizardStep(3)} className="btn-primary">Next: Attach Documents <ArrowRight size={15} /></button>
@@ -704,7 +755,7 @@ export default function CasePage() {
           {wizardStep === 5 && (
             <div className="space-y-4">
               <h3 className="font-semibold flex items-center gap-2"><Lock size={16} className="text-brand" /> Step 5 — Explicit Human Approval</h3>
-              <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 p-4 text-sm dark:border-white/10">
+              <label className="flex items-start gap-2.5 rounded-xl border border-slate-500 p-4 text-sm dark:border-slate-500">
                 <input type="checkbox" checked={approvedChecked} onChange={(e) => setApprovedChecked(e.target.checked)} className="mt-1" />
                 <span>I have reviewed the exact recipient, message, and attachments, and I approve ClaimPilot to prepare/dispatch this complaint.</span>
               </label>
@@ -785,9 +836,16 @@ export default function CasePage() {
 
               <div className="border-t border-slate-200 pt-4 space-y-3 dark:border-white/10">
                 <div className="font-semibold text-sm">Record your actual submission</div>
+                <p id="submission-fields-help" className="muted text-xs">Record the reference number and any useful submission notes.</p>
                 <div className="grid gap-2 sm:grid-cols-2">
-                  <input value={refNumber} onChange={(e) => setRefNumber(e.target.value)} placeholder="Acknowledgement / Reference Number" className="input mt-0" />
-                  <input value={subNotes} onChange={(e) => setSubNotes(e.target.value)} placeholder="Notes (optional)" className="input mt-0" />
+                  <div>
+                    <label htmlFor="submission-reference" className="block text-sm font-medium">Acknowledgement / reference number</label>
+                    <input id="submission-reference" value={refNumber} onChange={(e) => setRefNumber(e.target.value)} aria-describedby="submission-fields-help" className="input mt-1" />
+                  </div>
+                  <div>
+                    <label htmlFor="submission-notes" className="block text-sm font-medium">Notes (optional)</label>
+                    <input id="submission-notes" value={subNotes} onChange={(e) => setSubNotes(e.target.value)} aria-describedby="submission-fields-help" className="input mt-1" />
+                  </div>
                 </div>
                 <button
                   onClick={async () => {
@@ -829,7 +887,7 @@ export default function CasePage() {
 
           <div className="card p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-semibold">Submission Status ({submissions.length})</h2>
+              <h2 ref={stageHeadingRef} tabIndex={-1} className="font-semibold">Submission Status ({submissions.length})</h2>
               <div className="flex gap-2">
                 <button onClick={() => runAction("res", () => api.resolveCase(id), "Case marked RESOLVED.")} className="btn-ghost px-3 py-1.5 text-xs">Mark Resolved</button>
                 <button onClick={() => runAction("cls", () => api.closeCase(id), "Case CLOSED.")} className="btn-ghost px-3 py-1.5 text-xs">Close Case</button>
@@ -850,9 +908,11 @@ export default function CasePage() {
 
           <div className="card p-5 space-y-3">
             <h2 className="font-semibold flex items-center gap-2"><MessageSquare size={16} className="text-brand" /> Seller Response & AI Analysis</h2>
-            <p className="muted text-xs">Waiting for seller response? Paste their reply below when it arrives.</p>
-            <input value={respSender} onChange={(e) => setRespSender(e.target.value)} placeholder="Sender" className="input mt-0 text-xs" />
-            <textarea rows={3} value={respText} onChange={(e) => setRespText(e.target.value)} placeholder="Paste seller response..." className="input mt-0 text-xs" />
+            <p id="response-help" className="muted text-xs">Waiting for seller response? Paste their reply below when it arrives.</p>
+            <label htmlFor="response-sender" className="block text-sm font-medium">Sender</label>
+            <input id="response-sender" value={respSender} onChange={(e) => setRespSender(e.target.value)} aria-describedby="response-help" className="input mt-0 text-xs" />
+            <label htmlFor="response-message" className="block text-sm font-medium">Seller response</label>
+            <textarea id="response-message" rows={3} value={respText} onChange={(e) => setRespText(e.target.value)} aria-describedby="response-help" className="input mt-0 text-xs" />
             <button
               onClick={() =>
                 runAction("resp", async () => {
@@ -886,10 +946,16 @@ export default function CasePage() {
 
           <div className="card p-5 space-y-3">
             <h2 className="font-semibold flex items-center gap-2"><CalendarClock size={16} className="text-violet" /> Follow-up Reminder</h2>
-            <p className="muted text-xs">Would you like ClaimPilot to remind you to follow up if there is no response?</p>
+            <p id="follow-up-help" className="muted text-xs">Would you like ClaimPilot to remind you to follow up if there is no response?</p>
             <div className="grid gap-2 sm:grid-cols-2 text-xs">
-              <input value={fupTitle} onChange={(e) => setFupTitle(e.target.value)} className="input mt-0" />
-              <input type="datetime-local" value={fupDate} onChange={(e) => setFupDate(e.target.value)} className="input mt-0" />
+              <div>
+                <label htmlFor="follow-up-title" className="block text-sm font-medium">Reminder title</label>
+                <input id="follow-up-title" value={fupTitle} onChange={(e) => setFupTitle(e.target.value)} aria-describedby="follow-up-help" className="input mt-1" />
+              </div>
+              <div>
+                <label htmlFor="follow-up-date" className="block text-sm font-medium">Reminder date and time</label>
+                <input id="follow-up-date" type="datetime-local" value={fupDate} onChange={(e) => setFupDate(e.target.value)} aria-describedby="follow-up-help" className="input mt-1" />
+              </div>
             </div>
             <button
               onClick={() =>
@@ -916,32 +982,35 @@ export default function CasePage() {
 
       {/* Collapsible Secondary Technical Details (Evidence, Policy, Audit Log) */}
       <div className="card p-4">
-        <button onClick={() => setShowDetails(!showDetails)} className="flex w-full items-center justify-between text-sm font-semibold">
+        <button
+          onClick={() => setShowDetails((isOpen) => !isOpen)}
+          aria-expanded={showDetails}
+          aria-controls="case-technical-details"
+          className="flex w-full items-center justify-between text-sm font-semibold"
+        >
           <span>Technical Details, Evidence Citations & Audit Log ({evidence.length} facts · {policy_clauses.length} clauses · {events.length} events)</span>
           {showDetails ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
         </button>
-        {showDetails && (
-          <div className="mt-4 space-y-4 text-xs">
-            <div>
-              <div className="font-semibold mb-1">Extracted Facts</div>
-              {evidence.map((e) => (
-                <div key={e.id} className="muted">• <strong>{e.field_name}:</strong> {e.value} ({e.source_filename} p.{e.page ?? "?"})</div>
-              ))}
-            </div>
-            <div>
-              <div className="font-semibold mb-1">Policy Clauses</div>
-              {policy_clauses.map((p) => (
-                <div key={p.id} className="muted">• <strong>{p.clause_ref || p.kind}</strong> ({p.supports_claim}): {p.text}</div>
-              ))}
-            </div>
-            <div>
-              <div className="font-semibold mb-1">Audit Timeline</div>
-              {events.map((ev) => (
-                <div key={ev.id} className="muted">• {ev.message} ({new Date(ev.created_at).toLocaleString()})</div>
-              ))}
-            </div>
+        <div id="case-technical-details" hidden={!showDetails} className="mt-4 space-y-4 text-xs">
+          <div>
+            <div className="font-semibold mb-1">Extracted Facts</div>
+            {evidence.map((e) => (
+              <div key={e.id} className="muted">• <strong>{e.field_name}:</strong> {e.value} ({e.source_filename} p.{e.page ?? "?"})</div>
+            ))}
           </div>
-        )}
+          <div>
+            <div className="font-semibold mb-1">Policy Clauses</div>
+            {policy_clauses.map((p) => (
+              <div key={p.id} className="muted">• <strong>{p.clause_ref || p.kind}</strong> ({p.supports_claim}): {p.text}</div>
+            ))}
+          </div>
+          <div>
+            <div className="font-semibold mb-1">Audit Timeline</div>
+            {events.map((ev) => (
+              <div key={ev.id} className="muted">• {ev.message} ({new Date(ev.created_at).toLocaleString()})</div>
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );

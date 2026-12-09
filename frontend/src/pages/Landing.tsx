@@ -38,10 +38,7 @@ const SrcLink = ({ src }: { src: Src }) => (
 function Hero() {
   return (
     <section className="relative isolate overflow-hidden bg-navy text-white">
-      <video className="absolute inset-0 -z-20 h-full w-full object-cover opacity-80" autoPlay muted loop playsInline poster="/hero-poster.jpg" aria-hidden>
-        <source src="/hero.mp4" type="video/mp4" />
-      </video>
-      <img src="/hero-poster.jpg" alt="" className="absolute inset-0 -z-30 h-full w-full object-cover" />
+      <img src="/hero-poster.jpg" alt="" aria-hidden="true" className="absolute inset-0 -z-20 h-full w-full object-cover opacity-80" />
       <div className="absolute inset-0 -z-10 bg-gradient-to-r from-navy/90 via-navy/55 to-navy/25" />
       <div className="absolute inset-0 -z-10 bg-gradient-to-b from-navy/50 via-transparent to-navy" />
       <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-20 lg:grid-cols-2 lg:py-28">
@@ -90,12 +87,11 @@ function Hero() {
 
 function ScamTicker() {
   const items = ["Never search Google for a customer-care number", "No genuine refund needs your OTP or UPI PIN", "Report cyber fraud: call 1930 or visit cybercrime.gov.in", "National Consumer Helpline: 1915"];
-  const row = [...items, ...items];
   return (
-    <div className="overflow-hidden border-y border-amber-300/50 bg-amber-100 py-2 text-sm font-medium text-amber-900 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-200">
-      <div className="ticker flex w-max gap-12 whitespace-nowrap">
-        {row.map((t, i) => <span key={i} className="inline-flex items-center gap-2"><AlertTriangle size={14} /> {t}</span>)}
-      </div>
+    <div className="border-y border-amber-300/50 bg-amber-100 px-4 py-3 text-sm font-medium text-amber-900 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-200">
+      <ul className="mx-auto flex max-w-6xl flex-wrap justify-center gap-x-8 gap-y-2">
+        {items.map((item) => <li key={item} className="inline-flex items-center gap-2"><AlertTriangle size={14} aria-hidden="true" /> {item}</li>)}
+      </ul>
     </div>
   );
 }

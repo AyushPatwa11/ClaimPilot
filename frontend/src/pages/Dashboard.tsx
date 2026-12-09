@@ -22,8 +22,13 @@ export default function Dashboard() {
         <div><h1 className="text-2xl font-bold">Welcome back</h1><p className="muted text-sm">Your consumer cases at a glance.</p></div>
         <Link to="/new" className="btn-primary"><Plus size={16} /> New Case</Link>
       </div>
-      {error && <div className="mt-6 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-700 dark:border-red-400/30 dark:bg-red-400/10 dark:text-red-300">{error} <button onClick={load} className="ml-2 font-semibold underline">Retry</button></div>}
-      {!cases && !error && <div className="mt-6 grid gap-4 sm:grid-cols-4">{[0, 1, 2, 3].map((i) => <div key={i} className="card h-24 animate-pulse" />)}</div>}
+      {error && <div role="alert" className="mt-6 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-700 dark:border-red-400/30 dark:bg-red-400/10 dark:text-red-300">{error} <button onClick={load} className="ml-2 font-semibold underline">Retry</button></div>}
+      {!cases && !error && (
+        <>
+          <p role="status" className="sr-only">Loading cases</p>
+          <div aria-hidden="true" className="mt-6 grid gap-4 sm:grid-cols-4">{[0, 1, 2, 3].map((i) => <div key={i} className="card h-24 animate-pulse" />)}</div>
+        </>
+      )}
       {cases && (
         <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {stats.map(({ label, n, icon: I, c }) => (
