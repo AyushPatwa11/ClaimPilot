@@ -1,20 +1,38 @@
 import logging
+import math
+import time
+from pathlib import Path
 from typing import Any
 
 import fitz  # PyMuPDF
+from fastapi import HTTPException
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from ..models import Case, Document, Evidence, PolicyClause
+from .document_limits import (
+    MAX_PDF_OCR_PAGES,
+    MAX_PDF_PAGE_PIXELS,
+    MAX_PDF_PAGES,
+    MAX_PDF_PROCESSING_SECONDS,
+    MAX_PDF_TEXT_CHARS,
+    PDF_OCR_TIMEOUT_SECONDS,
+)
+from .document_scanning import require_clean_scan
 from .gemini_client import extract_facts_with_gemini, is_gemini_configured, ocr_image_with_gemini
-from .storage import resolve_storage_path
+from .storage import open_clean_document_path
 
 log = logging.getLogger("claimpilot.extraction")
 
 
 def extract_document_text(doc: Document) -> dict[str, Any]:
     """Extract text page-by-page from PDF, image, or TXT document."""
-    path = resolve_storage_path(doc.storage_path)
+    require_clean_scan(doc)
+    with open_clean_document_path(doc) as path:
+        return _extract_document_text_from_path(doc, path)
+
+
+def _extract_document_text_from_path(doc: Document, path: Path) -> dict[str, Any]:
     pages: list[dict[str, Any]] = []
     method = "text"
 
@@ -26,20 +44,65 @@ def extract_document_text(doc: Document) -> dict[str, Any]:
 
     elif doc.mime_type == "application/pdf":
         pdf = fitz.open(str(path))
+        if pdf.page_count > MAX_PDF_PAGES:
+            pdf.close()
+            raise HTTPException(
+                status_code=413,
+                detail=f"PDF exceeds the {MAX_PDF_PAGES}-page processing limit.",
+            )
         used_ocr = False
         used_pymupdf = False
+        ocr_pages = 0
+        text_characters = 0
+        processing_started = time.monotonic()
         try:
             for idx, page in enumerate(pdf, start=1):
+                if time.monotonic() - processing_started > MAX_PDF_PROCESSING_SECONDS:
+                    raise HTTPException(status_code=413, detail="PDF processing exceeded its time limit.")
                 txt = (page.get_text("text") or "").strip()
+                text_characters += len(txt)
+                if text_characters > MAX_PDF_TEXT_CHARS:
+                    raise HTTPException(status_code=413, detail="PDF extracted text exceeds the processing limit.")
                 if len(txt) >= 30:
                     used_pymupdf = True
                     pages.append({"page": idx, "text": txt})
                 else:
-                    # Scanned/image-only PDF page -> multimodal OCR fallback
-                    pix = page.get_pixmap(dpi=150)
+                    if ocr_pages >= MAX_PDF_OCR_PAGES:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"PDF exceeds the {MAX_PDF_OCR_PAGES}-page OCR limit.",
+                        )
+                    page_width = page.rect.width
+                    page_height = page.rect.height
+                    if (
+                        not math.isfinite(page_width)
+                        or not math.isfinite(page_height)
+                        or page_width <= 0
+                        or page_height <= 0
+                    ):
+                        raise HTTPException(status_code=413, detail="PDF page dimensions exceed the processing limit.")
+                    scale = 150 / 72
+                    pixel_width = math.ceil(page_width * scale)
+                    pixel_height = math.ceil(page_height * scale)
+                    if (
+                        pixel_width <= 0
+                        or pixel_height <= 0
+                        or pixel_width * pixel_height > MAX_PDF_PAGE_PIXELS
+                    ):
+                        raise HTTPException(status_code=413, detail="PDF page dimensions exceed the processing limit.")
+                    pix = page.get_pixmap(dpi=150, alpha=False)
                     ocr_txt = ocr_image_with_gemini(
-                        pix.tobytes("png"), "image/png", f"{doc.filename} (p.{idx})"
+                        pix.tobytes("png"),
+                        "image/png",
+                        f"{doc.filename} (p.{idx})",
+                        timeout_seconds=PDF_OCR_TIMEOUT_SECONDS,
                     )
+                    ocr_pages += 1
+                    if time.monotonic() - processing_started > MAX_PDF_PROCESSING_SECONDS:
+                        raise HTTPException(status_code=413, detail="PDF processing exceeded its time limit.")
+                    text_characters += len(ocr_txt)
+                    if text_characters > MAX_PDF_TEXT_CHARS:
+                        raise HTTPException(status_code=413, detail="PDF extracted text exceeds the processing limit.")
                     used_ocr = True
                     pages.append({"page": idx, "text": ocr_txt})
         finally:
@@ -91,6 +154,7 @@ def extract_document_text(doc: Document) -> dict[str, Any]:
 
 def extract_facts_and_clauses(db: Session, case: Case, doc: Document) -> dict[str, Any]:
     """Run structured fact & clause extraction on an already-extracted document."""
+    require_clean_scan(doc)
     if not doc.pages_json:
         extract_document_text(doc)
 

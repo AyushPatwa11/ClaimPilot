@@ -29,6 +29,9 @@ class DocumentOut(BaseModel):
     size_bytes: int
     sha256: str = ""
     status: str
+    scan_status: str = "pending"
+    scan_started_at: datetime | None = None
+    scan_completed_at: datetime | None = None
     extraction_method: str | None = None
     page_count: int | None = None
     quality: float | None = None

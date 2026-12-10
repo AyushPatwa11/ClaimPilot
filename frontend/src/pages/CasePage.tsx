@@ -152,7 +152,9 @@ export default function CasePage() {
     try {
       const data = await api.workspace(id);
       setWs(data);
-      setSelectedDocIds(data.documents.map((d) => d.id));
+      setSelectedDocIds((current) =>
+        current.filter((docId) => data.documents.some((document) => document.id === docId && document.scan_status === "clean"))
+      );
       if (!respSender && data.case.seller) setRespSender(data.case.seller);
       if (autoStage) {
         if (data.submissions.length > 0 || data.responses.length > 0 || data.case.status === "RESOLVED" || data.case.status === "CLOSED") {
@@ -230,6 +232,7 @@ export default function CasePage() {
       setUploadPct(null);
       setNotice("");
       setUploadErr((err as Error).message);
+      await load();
     }
   }
 
@@ -307,8 +310,16 @@ export default function CasePage() {
       }
       if (!claimAct) throw new Error("Could not prepare complaint draft.");
 
-      await api.patchResolution(id, claimAct.id, messageBody, recipient);
-      const appr = await api.requestApproval(id, claimAct.id, recipient || contactMethod, contactMethod);
+      const reviewedSubject = contactMethod === "email" ? subject : "";
+      await api.patchResolution(id, claimAct.id, messageBody, recipient, reviewedSubject);
+      const appr = await api.requestApproval(
+        id,
+        claimAct.id,
+        recipient,
+        contactMethod,
+        reviewedSubject,
+        selectedDocIds
+      );
       await api.decideApproval(id, appr.id, "approve", `Approved via ${contactMethod} wizard`);
       const execRes = await api.executeApproval(id, appr.id);
       setWizardResult(execRes);
@@ -480,9 +491,24 @@ export default function CasePage() {
                     <div>
                       <span className="font-medium">{d.filename}</span>{" "}
                       <span className="muted text-xs">({d.doc_type} · {(d.size_bytes / 1024).toFixed(1)} KB)</span>
+                      <span className="muted ml-2 text-xs">Scan: {d.scan_status}</span>
                     </div>
                     <div className="flex items-center gap-3">
-                      <button onClick={() => void downloadDocument(d.id, d.filename)} aria-label={`Download ${d.filename}`} className="text-brand hover:underline text-xs dark:text-blue-300">
+                      {d.status !== "processing_rejected" &&
+                        ["pending", "unavailable", "failed"].includes(d.scan_status) && (
+                        <button
+                          onClick={() => runAction(`scan-${d.id}`, () => api.retryDocumentScan(id, d.id), `Scan approved ${d.filename}`)}
+                          className="text-brand hover:underline text-xs dark:text-blue-300"
+                        >
+                          Retry scan
+                        </button>
+                      )}
+                      <button
+                        onClick={() => void downloadDocument(d.id, d.filename)}
+                        disabled={d.scan_status !== "clean"}
+                        aria-label={`Download ${d.filename}`}
+                        className="text-brand hover:underline text-xs dark:text-blue-300 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
                         <Download size={14} />
                       </button>
                       <button onClick={() => runAction(`del-${d.id}`, () => api.deleteDocument(id, d.id), `Removed ${d.filename}`)} aria-label={`Delete ${d.filename}`} className="text-red-500 hover:underline text-xs">
@@ -655,7 +681,7 @@ export default function CasePage() {
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               {[
-                { key: "email" as ContactMethod, icon: Mail, title: "Contact via Email", desc: "Send your complaint and supporting documents to the seller's verified support email." },
+                { key: "email" as ContactMethod, icon: Mail, title: "Contact via Email", desc: "Prepare an email to the seller's verified support address; review it and send it yourself." },
                 { key: "whatsapp" as ContactMethod, icon: MessageCircle, title: "Contact via WhatsApp", desc: "Prepare a concise complaint message and contact the seller through WhatsApp." },
                 { key: "website" as ContactMethod, icon: Globe, title: "Submit through Official Website", desc: "Open the seller's or consumer portal's official complaint page with guided steps." },
                 { key: "manual" as ContactMethod, icon: FileText, title: "Submit Manually", desc: "Download your complaint PDF package and follow step-by-step submission instructions." },
@@ -711,8 +737,8 @@ export default function CasePage() {
                 {contactMethod === "manual" && "Confirm the seller or channel you will submit to."}
               </p>
               <label htmlFor="wizard-recipient" className="block text-sm font-medium">Recipient, official URL, or number</label>
-              <input id="wizard-recipient" value={recipient} onChange={(e) => setRecipient(e.target.value)} aria-describedby="recipient-instructions" className="input mt-0" />
-              <button onClick={() => setWizardStep(2)} className="btn-primary">Next: Prepare Complaint <ArrowRight size={15} /></button>
+              <input id="wizard-recipient" required value={recipient} onChange={(e) => setRecipient(e.target.value)} aria-describedby="recipient-instructions" className="input mt-0" />
+              <button onClick={() => setWizardStep(2)} disabled={!recipient.trim()} className="btn-primary">Next: Prepare Complaint <ArrowRight size={15} /></button>
             </div>
           )}
 
@@ -739,9 +765,9 @@ export default function CasePage() {
             <div className="space-y-3">
               <h3 className="font-semibold">Step 3 — Attach Documents</h3>
               <div className="rounded-xl border border-brand/30 bg-brand/5 p-3 text-xs font-medium">
-                ✓ Generated Complaint Resolution PDF ({c.code}_resolution_package.pdf)
+                ✓ Complaint Resolution PDF ({c.code}_resolution_package.pdf) is prepared separately and is not included in the selected evidence attachments.
               </div>
-              {documents.map((d) => (
+              {documents.filter((document) => document.scan_status === "clean").map((d) => (
                 <label key={d.id} className="flex items-center gap-2 text-sm">
                   <input
                     type="checkbox"
@@ -753,6 +779,9 @@ export default function CasePage() {
                   <span>{d.filename} <span className="muted text-xs">({d.doc_type})</span></span>
                 </label>
               ))}
+              {documents.some((document) => document.scan_status !== "clean") && (
+                <p className="muted text-xs">Documents are selectable only after a successful malware scan.</p>
+              )}
               <div className="flex gap-2">
                 <button onClick={() => setWizardStep(2)} className="btn-ghost">Back</button>
                 <button onClick={() => setWizardStep(4)} className="btn-primary">Next: Review <ArrowRight size={15} /></button>
@@ -767,12 +796,13 @@ export default function CasePage() {
                 <div><strong>Channel:</strong> {contactMethod}</div>
                 <div><strong>Recipient:</strong> {recipient || "—"}</div>
                 {contactMethod === "email" && <div><strong>Subject:</strong> {subject}</div>}
-                <div><strong>Attachments:</strong> Complaint PDF + {selectedDocIds.length} document(s)</div>
+                <div><strong>Resolution PDF:</strong> prepared separately for manual submission</div>
+                <div><strong>Evidence attachments:</strong> {selectedDocIds.length} selected document(s)</div>
                 <pre className="mt-2 whitespace-pre-wrap rounded-lg bg-slate-50 p-3 dark:bg-navy">{messageBody}</pre>
               </div>
               <div className="flex gap-2">
                 <button onClick={() => setWizardStep(3)} className="btn-ghost">Back</button>
-                <button onClick={() => setWizardStep(5)} className="btn-primary">Next: Approve & Send <ArrowRight size={15} /></button>
+                <button onClick={() => setWizardStep(5)} className="btn-primary">Next: Approve & Prepare <ArrowRight size={15} /></button>
               </div>
             </div>
           )}
@@ -782,7 +812,7 @@ export default function CasePage() {
               <h3 className="font-semibold flex items-center gap-2"><Lock size={16} className="text-brand dark:text-blue-300" /> Step 5 — Explicit Human Approval</h3>
               <label className="flex items-start gap-2.5 rounded-xl border border-slate-500 p-4 text-sm dark:border-slate-500">
                 <input type="checkbox" checked={approvedChecked} onChange={(e) => setApprovedChecked(e.target.checked)} className="mt-1" />
-                <span>I have reviewed the exact recipient, message, and attachments, and I approve ClaimPilot to prepare/dispatch this complaint.</span>
+                <span>I have reviewed the exact recipient, message, and selected evidence files, and I approve ClaimPilot to prepare this complaint.</span>
               </label>
               <div className="flex gap-2">
                 <button onClick={() => setWizardStep(4)} className="btn-ghost">Back</button>

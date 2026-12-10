@@ -133,17 +133,17 @@ export function Layout({ children }: { children: ReactNode }) {
           <div className="text-sm">
             <div className="font-semibold">Official channels</div>
             <ul className="muted mt-3 space-y-2">
-              <li><a className="inline-flex items-center gap-1 hover:text-brand" href="https://consumerhelpline.gov.in" target="_blank" rel="noreferrer">National Consumer Helpline <ExternalLink size={12} /></a></li>
-              <li><a className="inline-flex items-center gap-1 hover:text-brand" href="https://e-jagriti.gov.in" target="_blank" rel="noreferrer">e-Jagriti <ExternalLink size={12} /></a></li>
-              <li><a className="inline-flex items-center gap-1 hover:text-brand" href="https://cybercrime.gov.in" target="_blank" rel="noreferrer">Report cyber fraud (1930) <ExternalLink size={12} /></a></li>
+              <li><a className="footer-link inline-flex items-center gap-1" href="https://consumerhelpline.gov.in" target="_blank" rel="noreferrer">National Consumer Helpline <ExternalLink size={12} /></a></li>
+              <li><a className="footer-link inline-flex items-center gap-1" href="https://e-jagriti.gov.in" target="_blank" rel="noreferrer">e-Jagriti <ExternalLink size={12} /></a></li>
+              <li><a className="footer-link inline-flex items-center gap-1" href="https://cybercrime.gov.in" target="_blank" rel="noreferrer">Report cyber fraud (1930) <ExternalLink size={12} /></a></li>
             </ul>
           </div>
           <div className="text-sm">
             <div className="font-semibold">App</div>
             <ul className="muted mt-3 space-y-2">
-              <li><Link to="/new" className="hover:text-brand">New case</Link></li>
-              <li><Link to="/dashboard" className="hover:text-brand">Dashboard</Link></li>
-              <li><Link to="/#safety" className="hover:text-brand">Scam safety</Link></li>
+              <li><Link to="/new" className="footer-link">New case</Link></li>
+              <li><Link to="/dashboard" className="footer-link">Dashboard</Link></li>
+              <li><Link to="/#safety" className="footer-link">Scam safety</Link></li>
             </ul>
           </div>
         </div>

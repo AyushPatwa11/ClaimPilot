@@ -2,24 +2,39 @@
 import os
 import sys
 import unittest
+import hashlib
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
-os.environ["DATABASE_URL"] = "sqlite:///./test_level2.db"
 os.environ["ALLOW_DEMO_HEADER"] = "false"
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+sys.path.insert(0, os.path.dirname(__file__))
+
+from test_support import configure_test_database, test_artifact_directory  # noqa: E402
+
+configure_test_database()
 
 from fastapi.testclient import TestClient  # noqa: E402
+from app.config import settings  # noqa: E402
 from app.db import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Approval, Case, FollowupJob  # noqa: E402
 from app.services.followup_worker import process_due_followup_jobs  # noqa: E402
+from app.services.malware_scanner import ScanVerdict  # noqa: E402
 from app.services.state_machine import transition_case_status  # noqa: E402
 
 
 class TestClaimPilotLevel2(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.upload_dir = settings.upload_dir
+        settings.upload_dir = str(test_artifact_directory("level2-uploads"))
+        cls.scanner_patch = patch(
+            "app.services.document_scanning.scan_file",
+            side_effect=lambda path, _mime: ScanVerdict("clean", hashlib.sha256(path.read_bytes()).hexdigest()),
+        )
+        cls.scanner_patch.start()
         Base.metadata.drop_all(bind=engine)
         Base.metadata.create_all(bind=engine)
         cls.client = TestClient(app)
@@ -28,8 +43,8 @@ class TestClaimPilotLevel2(unittest.TestCase):
     def tearDownClass(cls):
         Base.metadata.drop_all(bind=engine)
         engine.dispose()
-        if os.path.exists("test_level2.db"):
-            os.remove("test_level2.db")
+        cls.scanner_patch.stop()
+        settings.upload_dir = cls.upload_dir
 
     def _register(self, email: str) -> dict:
         r = self.client.post("/api/auth/register", json={"email": email, "password": "Password123!", "full_name": email})

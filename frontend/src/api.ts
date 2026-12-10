@@ -30,6 +30,9 @@ export type DocumentItem = {
   size_bytes: number;
   sha256?: string;
   status: string;
+  scan_status: "pending" | "clean" | "infected" | "unsupported" | "failed" | "unavailable";
+  scan_started_at: string | null;
+  scan_completed_at: string | null;
   extraction_method: string | null;
   page_count: number | null;
   quality: number | null;
@@ -184,6 +187,7 @@ export type ActionItem = {
   id: string;
   kind: string;
   title: string;
+  subject?: string;
   content: string;
   permission_tier?: string;
   recipient?: string;
@@ -197,12 +201,33 @@ export type ApprovalItem = {
   id: string;
   action_id: string;
   payload_hash: string;
-  attachment_versions: string[];
+  attachment_versions: { id: string; sha256: string }[];
   status: string;
   expires_at: string;
   decided_at: string | null;
   decision_note: string | null;
   created_at: string;
+};
+
+export type ApprovalRequestResult = {
+  id: string;
+  action_id: string;
+  payload_hash: string;
+  status: string;
+  expires_at: string;
+};
+
+export type ApprovedActionPayload = {
+  action_id: string;
+  case_id: string;
+  kind: string;
+  title: string;
+  subject: string;
+  body: string;
+  recipient: string;
+  channel: string;
+  attachment_ids: string[];
+  attachments: { id: string; sha256: string }[];
 };
 
 export type SubmissionItem = {
@@ -391,6 +416,8 @@ export const api = {
   workspace: (id: string) => req<Workspace>(`/api/cases/${id}/workspace`),
   deleteDocument: (caseId: string, docId: string) =>
     req<void>(`/api/cases/${caseId}/documents/${docId}`, { method: "DELETE" }),
+  retryDocumentScan: (caseId: string, docId: string) =>
+    req<DocumentItem>(`/api/cases/${caseId}/documents/${docId}/scan`, { method: "POST" }),
   downloadDocument: (caseId: string, docId: string) =>
     reqBlob(`/api/cases/${caseId}/documents/${docId}/file`),
   downloadPdf: (caseId: string) => reqBlob(`/api/cases/${caseId}/resolution/pdf`),
@@ -420,17 +447,24 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ desired_outcome }),
     }),
-  patchResolution: (caseId: string, actionId: string, content: string, recipient?: string) =>
+  patchResolution: (caseId: string, actionId: string, content: string, recipient?: string, subject?: string) =>
     req<Record<string, unknown>>(`/api/cases/${caseId}/resolution/${actionId}`, {
       method: "PATCH",
-      body: JSON.stringify({ content, recipient, approval_status: "edited" }),
+      body: JSON.stringify({ content, recipient, subject, approval_status: "edited" }),
     }),
   verifyResolution: (id: string) =>
     req<PackageVerification>(`/api/cases/${id}/resolution/verify`, { method: "POST" }),
-  requestApproval: (caseId: string, action_id: string, recipient: string, channel: string) =>
-    req<ApprovalItem>(`/api/cases/${caseId}/approvals/request`, {
+  requestApproval: (
+    caseId: string,
+    action_id: string,
+    recipient: string,
+    channel: string,
+    subject: string,
+    attachment_ids: string[]
+  ) =>
+    req<ApprovalRequestResult>(`/api/cases/${caseId}/approvals/request`, {
       method: "POST",
-      body: JSON.stringify({ action_id, recipient, channel }),
+      body: JSON.stringify({ action_id, recipient, channel, subject, attachment_ids }),
     }),
   decideApproval: (caseId: string, approvalId: string, decision: "approve" | "reject", note = "") =>
     req<Record<string, unknown>>(`/api/cases/${caseId}/approvals/${approvalId}/decide`, {
@@ -438,7 +472,13 @@ export const api = {
       body: JSON.stringify({ decision, note }),
     }),
   executeApproval: (caseId: string, approvalId: string) =>
-    req<{ executed: boolean; mode: string; message: string; instructions?: Record<string, unknown> }>(
+    req<{
+      executed: boolean;
+      mode: string;
+      message: string;
+      instructions?: Record<string, unknown>;
+      approved_payload?: ApprovedActionPayload;
+    }>(
       `/api/cases/${caseId}/approvals/${approvalId}/execute`,
       { method: "POST" }
     ),

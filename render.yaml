@@ -18,6 +18,12 @@ services:
       - key: ALLOW_DEMO_HEADER
         value: "false"
       - key: CORS_ORIGINS
-        sync: false
+        value: https://frontend-wheat-three-9uzn8ad5cx.vercel.app
       - key: FORWARDED_ALLOW_IPS
         sync: false
+      - key: MALWARE_SCANNER_HOST
+        sync: false
+      - key: MALWARE_SCANNER_PORT
+        value: "3310"
+      - key: MALWARE_SCANNER_TIMEOUT_SECONDS
+        value: "10"

@@ -2,11 +2,11 @@ import hashlib
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, NoReturn
 
 from fastapi import HTTPException
 from google.genai import types
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..config import settings
@@ -21,6 +21,7 @@ from ..models import (
 )
 from .gemini_client import MODEL_NAME, get_client, is_gemini_configured
 from .state_machine import transition_case_status
+from .storage import open_clean_document_path
 
 
 def canonical_payload_hash(payload: dict[str, Any]) -> str:
@@ -28,17 +29,116 @@ def canonical_payload_hash(payload: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _build_action_payload(action: Action, attachment_versions: list[str] | None = None) -> dict[str, Any]:
+def _build_action_payload(
+    action: Action,
+    attachment_versions: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    attachments = attachment_versions if attachment_versions is not None else (action.attachment_versions or [])
     return {
         "action_id": action.id,
         "case_id": action.case_id,
         "kind": action.kind,
         "title": action.title,
-        "content": action.content,
+        "subject": action.subject or "",
+        "body": action.content,
         "recipient": action.recipient,
         "channel": action.channel,
-        "attachment_versions": attachment_versions if attachment_versions is not None else (action.attachment_versions or []),
+        "attachment_ids": [attachment["id"] for attachment in attachments],
+        "attachments": attachments,
     }
+
+
+def _current_attachment_versions(
+    db: Session,
+    case: Case,
+    attachment_ids: list[str],
+) -> list[dict[str, str]]:
+    if len(attachment_ids) > 20 or len(attachment_ids) != len(set(attachment_ids)):
+        raise HTTPException(status_code=400, detail="Invalid attachment selection.")
+    if not attachment_ids:
+        return []
+
+    documents = db.scalars(
+        select(Document).where(
+            Document.case_id == case.id,
+            Document.id.in_(attachment_ids),
+        )
+    ).all()
+    by_id = {document.id: document for document in documents}
+    if len(by_id) != len(attachment_ids):
+        raise HTTPException(status_code=404, detail="One or more selected attachments were not found.")
+
+    versions: list[dict[str, str]] = []
+    for document_id in attachment_ids:
+        document = by_id[document_id]
+        if document.scan_status != "clean":
+            raise HTTPException(status_code=409, detail="Selected attachments must pass malware scanning.")
+        digest = hashlib.sha256()
+        try:
+            with open_clean_document_path(document) as path:
+                with path.open("rb") as source:
+                    for chunk in iter(lambda: source.read(64 * 1024), b""):
+                        digest.update(chunk)
+        except OSError as exc:
+            raise HTTPException(status_code=409, detail="A selected attachment is unavailable.") from exc
+        sha256 = digest.hexdigest()
+        if sha256 != document.sha256:
+            raise HTTPException(status_code=409, detail="A selected attachment changed after upload.")
+        versions.append({"id": document.id, "sha256": sha256})
+    return versions
+
+
+def _invalidate_integrity_mismatch(
+    db: Session,
+    action: Action,
+    approval: Approval,
+    message: str,
+) -> NoReturn:
+    approval.status = "invalidated"
+    approval.decision_note = message
+    action.approval_status = "draft"
+    db.add(
+        AuditLog(
+            case_id=action.case_id,
+            event_type="approval_invalidated",
+            message=f"Invalidated approval for '{action.title}': {message}",
+            data={"approval_id": approval.id, "action_id": action.id},
+        )
+    )
+    db.commit()
+    raise HTTPException(status_code=409, detail=message)
+
+
+def _verified_payload(db: Session, case: Case, action: Action, approval: Approval) -> dict[str, Any]:
+    reviewed = approval.payload_json
+    if canonical_payload_hash(reviewed) != approval.payload_hash:
+        _invalidate_integrity_mismatch(db, action, approval, "Stored approval payload is invalid.")
+
+    raw_attachment_ids = reviewed.get("attachment_ids")
+    if not isinstance(raw_attachment_ids, list):
+        _invalidate_integrity_mismatch(db, action, approval, "Stored attachment selection is invalid.")
+    attachment_ids: list[str] = []
+    for item in raw_attachment_ids:
+        if not isinstance(item, str):
+            _invalidate_integrity_mismatch(db, action, approval, "Stored attachment selection is invalid.")
+        attachment_ids.append(item)
+
+    try:
+        current_versions = _current_attachment_versions(db, case, attachment_ids)
+    except HTTPException:
+        _invalidate_integrity_mismatch(
+            db,
+            action,
+            approval,
+            "A reviewed attachment is no longer available or has changed.",
+        )
+    if current_versions != reviewed.get("attachments") or current_versions != (action.attachment_versions or []):
+        _invalidate_integrity_mismatch(db, action, approval, "Selected attachments changed after review.")
+
+    current = _build_action_payload(action, current_versions)
+    if current != reviewed or canonical_payload_hash(current) != approval.payload_hash:
+        _invalidate_integrity_mismatch(db, action, approval, "Reviewed action content changed after approval request.")
+    return reviewed
 
 
 def _as_utc(dt: datetime) -> datetime:
@@ -71,6 +171,26 @@ def invalidate_approvals_for_action(db: Session, action: Action, reason: str = "
     return count
 
 
+def invalidate_approvals_for_document(db: Session, case: Case, document_id: str) -> int:
+    actions = db.scalars(select(Action).where(Action.case_id == case.id)).all()
+    invalidated = 0
+    for action in actions:
+        versions = action.attachment_versions or []
+        if any(
+            (
+                item.get("id")
+                if isinstance(item, dict)
+                else str(item).split(":", 1)[0]
+            )
+            == document_id
+            for item in versions
+        ):
+            invalidated += invalidate_approvals_for_action(
+                db, action, "A reviewed attachment was removed from the case"
+            )
+    return invalidated
+
+
 def request_approval(
     db: Session,
     case: Case,
@@ -78,18 +198,24 @@ def request_approval(
     action_id: str,
     recipient: str,
     channel: str,
+    subject: str | None = None,
+    attachment_ids: list[str] | None = None,
     expires_in_hours: int | None = None,
 ) -> Approval:
     action = db.get(Action, action_id)
     if not action or action.case_id != case.id:
         raise HTTPException(status_code=404, detail="Action not found")
-    if action.execution_status == "executed":
-        raise HTTPException(status_code=409, detail="Action has already been executed")
+    if action.execution_status != "not_executed":
+        raise HTTPException(status_code=409, detail="Action is already prepared or has been executed.")
+    if not recipient.strip():
+        raise HTTPException(status_code=422, detail="A reviewed recipient is required.")
 
-    docs = db.scalars(select(Document).where(Document.case_id == case.id).order_by(Document.created_at)).all()
-    att_versions = [f"{d.id}:{d.sha256[:12]}" for d in docs]
+    selected_ids = attachment_ids or []
+    att_versions = _current_attachment_versions(db, case, selected_ids)
 
     action.permission_tier = "CONSEQUENTIAL"
+    if subject is not None:
+        action.subject = subject.strip()
     action.recipient = recipient.strip()
     action.channel = channel.strip() or "guided_manual"
     action.attachment_versions = att_versions
@@ -110,6 +236,7 @@ def request_approval(
         case_id=case.id,
         action_id=action.id,
         payload_hash=payload_hash,
+        payload_json=payload,
         attachment_versions=att_versions,
         idempotency_key=f"appr_{uuid.uuid4().hex}",
         status="pending",
@@ -153,7 +280,7 @@ def decide_approval(
     now = datetime.now(timezone.utc)
     if _as_utc(appr.expires_at) <= now:
         appr.status = "expired"
-        db.flush()
+        db.commit()
         raise HTTPException(status_code=400, detail="Approval has expired. Please request a new approval.")
 
     action = db.get(Action, appr.action_id)
@@ -175,12 +302,7 @@ def decide_approval(
             )
         )
     elif decision == "approve":
-        # Verify hash still matches current action state
-        current_hash = canonical_payload_hash(_build_action_payload(action))
-        if current_hash != appr.payload_hash:
-            appr.status = "invalidated"
-            db.flush()
-            raise HTTPException(status_code=409, detail="Action content changed since approval request; approval invalidated.")
+        _verified_payload(db, case, action, appr)
         appr.status = "approved"
         action.approval_status = "approved"
         db.add(
@@ -212,7 +334,7 @@ def execute_approved_action(db: Session, case: Case, approval_id: str, user_id: 
     now = datetime.now(timezone.utc)
     if _as_utc(appr.expires_at) <= now:
         appr.status = "expired"
-        db.flush()
+        db.commit()
         raise HTTPException(status_code=400, detail="Approval has expired")
 
     action = db.get(Action, appr.action_id)
@@ -221,55 +343,83 @@ def execute_approved_action(db: Session, case: Case, approval_id: str, user_id: 
     if action.execution_status == "executed":
         raise HTTPException(status_code=409, detail="Duplicate execution prevented: action already executed")
 
-    current_hash = canonical_payload_hash(_build_action_payload(action))
-    if current_hash != appr.payload_hash:
-        appr.status = "invalidated"
-        action.approval_status = "draft"
-        db.flush()
-        raise HTTPException(status_code=409, detail="Payload hash mismatch: action was modified after approval")
+    approved_payload = _verified_payload(db, case, action, appr)
 
-    if (action.attachment_versions or []) != (appr.attachment_versions or []):
-        appr.status = "invalidated"
-        action.approval_status = "draft"
-        db.flush()
-        raise HTTPException(status_code=409, detail="Attachment versions changed after approval")
-
-    # Check if an actual external provider is configured
-    if not settings.email_provider_configured:
-        # Never fake sending! Provide guided manual submission instructions.
-        action.execution_status = "guided_manual_ready"
-        appr.status = "executed"
-        action.executed_at = now
-        try:
-            transition_case_status(db, case, "SUBMISSION", "Prepared for guided manual submission")
-        except ValueError:
-            transition_case_status(db, case, "SUBMISSION", "Prepared for guided manual submission", force=True)
-        db.add(
-            AuditLog(
-                case_id=case.id,
-                event_type="guided_submission_ready",
-                message=f"Verified & approved '{action.title}' for guided manual submission (no external email/API provider configured).",
-                data={"approval_id": appr.id, "channel": action.channel, "recipient": action.recipient},
-            )
+    if settings.email_provider_configured:
+        raise HTTPException(
+            status_code=503,
+            detail="External submission is not implemented; no action was sent.",
         )
-        db.flush()
-        return {
-            "executed": False,
-            "mode": "guided_manual",
-            "message": "No external email/API provider is configured. Your approved package is ready for guided manual submission.",
-            "instructions": {
-                "recipient": action.recipient or "Official seller/brand support",
-                "channel": action.channel,
-                "official_portals": [
-                    {"name": "National Consumer Helpline (1915)", "url": "https://consumerhelpline.gov.in"},
-                    {"name": "e-Jagriti Consumer Portal", "url": "https://e-jagriti.gov.in"},
-                ],
-                "next_step": "Submit using the approved text and PDF, then record your complaint reference number.",
-            },
-        }
 
-    # If a real provider were configured, it would execute here.
-    return {"executed": False, "mode": "unconfigured"}
+    approval_claim = db.execute(
+        update(Approval)
+        .where(
+            Approval.id == appr.id,
+            Approval.user_id == user_id,
+            Approval.case_id == case.id,
+            Approval.status == "approved",
+        )
+        .values(status="executing")
+    )
+    if approval_claim.rowcount != 1:
+        raise HTTPException(status_code=409, detail="Approval is already being executed or is no longer approved.")
+
+    action_claim = db.execute(
+        update(Action)
+        .where(
+            Action.id == action.id,
+            Action.case_id == case.id,
+            Action.execution_status == "not_executed",
+            Action.payload_hash == appr.payload_hash,
+        )
+        .values(execution_status="executing")
+    )
+    if action_claim.rowcount != 1:
+        raise HTTPException(status_code=409, detail="Approved action is already being executed or has changed.")
+
+    # This consumes the approval for guided preparation only; it does not submit the complaint.
+    action.execution_status = "guided_manual_ready"
+    appr.status = "executed"
+    action.executed_at = now
+    try:
+        transition_case_status(
+            db,
+            case,
+            "AWAITING_USER_SUBMISSION",
+            "Approved package prepared for the user to submit manually",
+        )
+    except ValueError:
+        transition_case_status(
+            db,
+            case,
+            "AWAITING_USER_SUBMISSION",
+            "Approved package prepared for the user to submit manually",
+            force=True,
+        )
+    db.add(
+        AuditLog(
+            case_id=case.id,
+            event_type="guided_submission_ready",
+            message=f"Verified & approved '{action.title}' for guided manual submission (no external email/API provider configured).",
+            data={"approval_id": appr.id, "channel": action.channel, "recipient": action.recipient},
+        )
+    )
+    db.flush()
+    return {
+        "executed": False,
+        "mode": "guided_manual",
+        "message": "No external email/API provider is configured. Your approved package is ready for guided manual submission.",
+        "instructions": {
+            "recipient": approved_payload["recipient"] or "Official seller/brand support",
+            "channel": approved_payload["channel"],
+            "official_portals": [
+                {"name": "National Consumer Helpline (1915)", "url": "https://consumerhelpline.gov.in"},
+                {"name": "e-Jagriti Consumer Portal", "url": "https://e-jagriti.gov.in"},
+            ],
+            "next_step": "Submit using the approved text and PDF, then record your complaint reference number.",
+        },
+        "approved_payload": approved_payload,
+    }
 
 
 def record_manual_submission(
@@ -292,15 +442,25 @@ def record_manual_submission(
         notes=notes.strip(),
     )
     db.add(sub)
+    if reference_number.strip():
+        target_status = "TRACKING"
+        event_type = "submission_recorded"
+    else:
+        target_status = "AWAITING_USER_SUBMISSION"
+        event_type = "submission_reference_pending"
     try:
-        transition_case_status(db, case, "TRACKING", f"Recorded manual submission ({channel})")
+        transition_case_status(db, case, target_status, f"Recorded manual submission ({channel})")
     except ValueError:
-        transition_case_status(db, case, "TRACKING", f"Recorded manual submission ({channel})", force=True)
+        transition_case_status(db, case, target_status, f"Recorded manual submission ({channel})", force=True)
     db.add(
         AuditLog(
             case_id=case.id,
-            event_type="submission_recorded",
-            message=f"Recorded {channel} submission" + (f" (Ref: {reference_number})" if reference_number else " (no ref yet)"),
+            event_type=event_type,
+            message=(
+                f"Recorded {channel} submission (Ref: {reference_number})"
+                if reference_number
+                else f"Submission reference pending for {channel}; not marked as submitted."
+            ),
             data={"submission_id": sub.id, "reference_number": reference_number},
         )
     )

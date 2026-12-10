@@ -4,13 +4,23 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Case, CaseQuestion, Contradiction, Document, Evidence, PolicyClause, ReadinessScore
+from .document_visibility import clean_evidence_filter, clean_policy_clause_filter
 
 
 def compute_readiness(db: Session, case: Case) -> dict[str, Any]:
     """Compute Python-based readiness score: R = 0.30E + 0.25P + 0.20I + 0.15C + 0.10D."""
-    docs = db.scalars(select(Document).where(Document.case_id == case.id)).all()
-    ev = db.scalars(select(Evidence).where(Evidence.case_id == case.id)).all()
-    clauses = db.scalars(select(PolicyClause).where(PolicyClause.case_id == case.id)).all()
+    docs = db.scalars(
+        select(Document).where(Document.case_id == case.id, Document.scan_status == "clean")
+    ).all()
+    ev = db.scalars(
+        select(Evidence).where(Evidence.case_id == case.id, clean_evidence_filter(case.id))
+    ).all()
+    clauses = db.scalars(
+        select(PolicyClause).where(
+            PolicyClause.case_id == case.id,
+            clean_policy_clause_filter(case.id),
+        )
+    ).all()
     questions = db.scalars(select(CaseQuestion).where(CaseQuestion.case_id == case.id)).all()
     contradictions = db.scalars(select(Contradiction).where(Contradiction.case_id == case.id)).all()
 

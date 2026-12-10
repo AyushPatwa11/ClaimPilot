@@ -1,5 +1,8 @@
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..db import get_db
@@ -27,16 +30,26 @@ def log(db: Session, case_id: str, event_type: str, message: str, data: dict | N
 
 @router.post("", response_model=CaseOut, status_code=201)
 def create_case(body: CaseCreate, db: Session = Depends(get_db), user: str = Depends(current_user)):
-    n = db.scalar(select(func.count()).select_from(Case)) or 0
-    case = Case(
-        code=f"CP-{n + 1:03d}",
-        user_id=user,
-        title=f"{body.product} - {body.complaint_type.replace('_', ' ')}",
-        status="CASE_CREATED",
-        **body.model_dump(),
-    )
-    db.add(case)
-    db.flush()
+    for _ in range(5):
+        code = f"CP-{uuid.uuid4().hex[:12].upper()}"
+        case = Case(
+            code=code,
+            user_id=user,
+            title=f"{body.product} - {body.complaint_type.replace('_', ' ')}",
+            status="CASE_CREATED",
+            **body.model_dump(),
+        )
+        db.add(case)
+        try:
+            db.flush()
+            break
+        except IntegrityError:
+            db.rollback()
+            if db.scalar(select(Case.id).where(Case.code == code)) is None:
+                raise
+    else:
+        raise HTTPException(status_code=503, detail="Could not allocate a unique case code.")
+
     log(db, case.id, "case_created", f"Case {case.code} created", {"type": body.complaint_type})
     db.commit()
     return case

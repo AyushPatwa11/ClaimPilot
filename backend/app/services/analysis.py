@@ -7,15 +7,25 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Case, CaseQuestion, Contradiction, Document, Evidence, PolicyClause
+from .document_visibility import clean_evidence_filter, clean_policy_clause_filter
 from .gemini_client import MODEL_NAME, get_client, is_gemini_configured
 
 log = logging.getLogger("claimpilot.analysis")
 
 
 def _case_snapshot(db: Session, case: Case) -> dict[str, Any]:
-    docs = db.scalars(select(Document).where(Document.case_id == case.id)).all()
-    ev = db.scalars(select(Evidence).where(Evidence.case_id == case.id)).all()
-    clauses = db.scalars(select(PolicyClause).where(PolicyClause.case_id == case.id)).all()
+    docs = db.scalars(
+        select(Document).where(Document.case_id == case.id, Document.scan_status == "clean")
+    ).all()
+    ev = db.scalars(
+        select(Evidence).where(Evidence.case_id == case.id, clean_evidence_filter(case.id))
+    ).all()
+    clauses = db.scalars(
+        select(PolicyClause).where(
+            PolicyClause.case_id == case.id,
+            clean_policy_clause_filter(case.id),
+        )
+    ).all()
     questions = db.scalars(select(CaseQuestion).where(CaseQuestion.case_id == case.id)).all()
     return {
         "case": {
@@ -67,7 +77,12 @@ def _case_snapshot(db: Session, case: Case) -> dict[str, Any]:
 
 def analyze_policy_for_case(db: Session, case: Case) -> dict[str, Any]:
     """Compare extracted case facts against actual uploaded policy clauses."""
-    clauses = db.scalars(select(PolicyClause).where(PolicyClause.case_id == case.id)).all()
+    clauses = db.scalars(
+        select(PolicyClause).where(
+            PolicyClause.case_id == case.id,
+            clean_policy_clause_filter(case.id),
+        )
+    ).all()
     if not clauses:
         return {
             "status": "no_policy_uploaded",

@@ -15,13 +15,21 @@ from ..models import (
     FollowupJob,
     PolicyClause,
 )
+from .document_visibility import clean_policy_clause_filter
 
 
 def compute_next_best_action(db: Session, case: Case) -> dict[str, Any]:
     """Deterministic Next Best Action engine. Gemini may explain it, never override it."""
-    docs = db.scalars(select(Document).where(Document.case_id == case.id)).all()
+    docs = db.scalars(
+        select(Document).where(Document.case_id == case.id, Document.scan_status == "clean")
+    ).all()
     doc_types = {d.doc_type for d in docs}
-    clauses = db.scalars(select(PolicyClause).where(PolicyClause.case_id == case.id)).all()
+    clauses = db.scalars(
+        select(PolicyClause).where(
+            PolicyClause.case_id == case.id,
+            clean_policy_clause_filter(case.id),
+        )
+    ).all()
     open_cs = db.scalars(
         select(Contradiction).where(Contradiction.case_id == case.id, Contradiction.status == "open")
     ).all()

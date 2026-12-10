@@ -20,6 +20,8 @@ body { @apply bg-slate-50 text-navy antialiased dark:bg-navy dark:text-slate-100
   .input { @apply mt-1 w-full rounded-lg border border-slate-500 bg-white px-3 py-2 text-sm text-navy outline-none focus:border-brand dark:border-slate-500 dark:bg-navy dark:text-white; }
   .muted { @apply text-slate-600 dark:text-slate-400; }
   .eyebrow { @apply text-xs font-semibold uppercase tracking-widest text-brand dark:text-teal; }
+  .footer-link:hover { color: #2563eb; }
+  .dark .footer-link:hover { color: #5eead4; }
 }
 @media (forced-colors: active) {
   :focus-visible { outline-color: Highlight; }

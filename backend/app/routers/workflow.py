@@ -25,6 +25,7 @@ from ..models import (
     ReadinessScore,
 )
 from ..services.agent import create_agent_run, run_agent_investigation, run_agent_investigation_by_id
+from ..services.document_visibility import clean_evidence_filter, clean_policy_clause_filter
 from ..services.approvals import (
     decide_approval,
     execute_approved_action,
@@ -33,7 +34,7 @@ from ..services.approvals import (
     record_manual_submission,
     request_approval,
 )
-from ..services.followup_worker import process_due_followup_jobs, schedule_followup_job
+from ..services.followup_worker import process_due_followups_for_case, schedule_followup_job
 from ..services.next_best_action import compute_next_best_action
 from ..services.readiness import compute_readiness
 from ..services.resolution import export_case_pdf, generate_resolution_package, verify_resolution_package
@@ -61,6 +62,7 @@ class ContradictionResolve(BaseModel):
 
 class ActionPatch(BaseModel):
     content: str = Field(min_length=1)
+    subject: str | None = Field(default=None, max_length=300)
     recipient: str | None = None
     approval_status: str = Field(default="edited")
 
@@ -71,8 +73,10 @@ class SelectSolutionBody(BaseModel):
 
 class ApprovalRequestBody(BaseModel):
     action_id: str
-    recipient: str = Field(default="", max_length=200)
+    recipient: str = Field(min_length=1, max_length=200)
     channel: str = Field(default="guided_manual", max_length=60)
+    subject: str = Field(default="", max_length=300)
+    attachment_ids: list[str] = Field(default_factory=list, max_length=20)
     expires_in_hours: int | None = Field(default=None, ge=1, le=168)
 
 
@@ -109,8 +113,16 @@ class FollowupCreateBody(BaseModel):
 def get_workspace(case_id: str, db: Session = Depends(get_db), user: str = Depends(current_user)):
     case = get_owned_case(db, case_id, user)
     docs = db.scalars(select(Document).where(Document.case_id == case.id).order_by(Document.created_at)).all()
-    ev = db.scalars(select(Evidence).where(Evidence.case_id == case.id).order_by(Evidence.created_at)).all()
-    clauses = db.scalars(select(PolicyClause).where(PolicyClause.case_id == case.id).order_by(PolicyClause.created_at)).all()
+    ev = db.scalars(
+        select(Evidence)
+        .where(Evidence.case_id == case.id, clean_evidence_filter(case.id))
+        .order_by(Evidence.created_at)
+    ).all()
+    clauses = db.scalars(
+        select(PolicyClause)
+        .where(PolicyClause.case_id == case.id, clean_policy_clause_filter(case.id))
+        .order_by(PolicyClause.created_at)
+    ).all()
     questions = db.scalars(select(CaseQuestion).where(CaseQuestion.case_id == case.id).order_by(CaseQuestion.created_at)).all()
     contradictions = db.scalars(select(Contradiction).where(Contradiction.case_id == case.id).order_by(Contradiction.created_at)).all()
     plans = db.scalars(select(PlanVersion).where(PlanVersion.case_id == case.id).order_by(PlanVersion.version.desc())).all()
@@ -159,6 +171,9 @@ def get_workspace(case_id: str, db: Session = Depends(get_db), user: str = Depen
                 "size_bytes": d.size_bytes,
                 "sha256": d.sha256,
                 "status": d.status,
+                "scan_status": d.scan_status,
+                "scan_started_at": d.scan_started_at,
+                "scan_completed_at": d.scan_completed_at,
                 "extraction_method": d.extraction_method,
                 "page_count": d.page_count,
                 "quality": d.quality,
@@ -282,6 +297,7 @@ def get_workspace(case_id: str, db: Session = Depends(get_db), user: str = Depen
                 "id": a.id,
                 "kind": a.kind,
                 "title": a.title,
+                "subject": a.subject,
                 "content": a.content,
                 "permission_tier": a.permission_tier,
                 "recipient": a.recipient,
@@ -402,7 +418,8 @@ def reanalyse_case(
     case.paused = False
     docs = db.scalars(select(Document).where(Document.case_id == case.id)).all()
     for d in docs:
-        d.status = "uploaded"
+        if d.scan_status == "clean":
+            d.status = "uploaded"
     db.commit()
     run = create_agent_run(db, case, user, trigger_event="reanalyse_with_new_evidence")
     if sync:
@@ -592,6 +609,8 @@ def update_resolution_section(
     if not act or act.case_id != case.id:
         raise HTTPException(status_code=404, detail="Resolution section not found")
     act.content = body.content
+    if body.subject is not None:
+        act.subject = body.subject.strip()
     if body.recipient is not None:
         act.recipient = body.recipient
     act.approval_status = body.approval_status
@@ -601,6 +620,7 @@ def update_resolution_section(
     return {
         "id": act.id,
         "content": act.content,
+        "subject": act.subject,
         "approval_status": act.approval_status,
         "invalidated_approvals": invalidated,
     }
@@ -638,7 +658,15 @@ def create_approval_request(
 ):
     case = get_owned_case(db, case_id, user)
     appr = request_approval(
-        db, case, user, body.action_id, body.recipient, body.channel, body.expires_in_hours
+        db,
+        case,
+        user,
+        body.action_id,
+        body.recipient,
+        body.channel,
+        subject=body.subject,
+        attachment_ids=body.attachment_ids,
+        expires_in_hours=body.expires_in_hours,
     )
     db.commit()
     return {
@@ -774,9 +802,8 @@ def cancel_followup(case_id: str, job_id: str, db: Session = Depends(get_db), us
 
 @router.post("/followups/run-due")
 def run_due_followups(case_id: str, db: Session = Depends(get_db), user: str = Depends(current_user)):
-    get_owned_case(db, case_id, user)
-    count = process_due_followup_jobs(db)
-    db.commit()
+    case = get_owned_case(db, case_id, user)
+    count = process_due_followups_for_case(db, case.id, user)
     return {"processed": count}
 
 

@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, timezone
+from typing import Any
 
 from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -71,6 +72,9 @@ class Document(Base, Timestamped):
     doc_type: Mapped[str] = mapped_column(String, default="other")
     storage_path: Mapped[str] = mapped_column(String)
     status: Mapped[str] = mapped_column(String, default="uploaded")
+    scan_status: Mapped[str] = mapped_column(String, default="pending", index=True)
+    scan_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scan_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     extraction_method: Mapped[str | None] = mapped_column(String, nullable=True)
     page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -183,14 +187,15 @@ class Action(Base, Timestamped):
     case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
     kind: Mapped[str] = mapped_column(String)
     title: Mapped[str] = mapped_column(String)
+    subject: Mapped[str] = mapped_column(Text, default="")
     content: Mapped[str] = mapped_column(Text, default="")
     permission_tier: Mapped[str] = mapped_column(String, default="PREPARATORY")
     recipient: Mapped[str] = mapped_column(String, default="")
     channel: Mapped[str] = mapped_column(String, default="guided_manual")
-    payload_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    payload_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     payload_hash: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     idempotency_key: Mapped[str | None] = mapped_column(String, nullable=True, unique=True)
-    attachment_versions: Mapped[list] = mapped_column(JSON, default=list)
+    attachment_versions: Mapped[list[dict[str, str] | str]] = mapped_column(JSON, default=list)
     approval_status: Mapped[str] = mapped_column(String, default="draft")
     execution_status: Mapped[str] = mapped_column(String, default="not_executed")
     executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -204,7 +209,8 @@ class Approval(Base, Timestamped):
     case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
     action_id: Mapped[str] = mapped_column(ForeignKey("actions.id", ondelete="CASCADE"), index=True)
     payload_hash: Mapped[str] = mapped_column(String, index=True)
-    attachment_versions: Mapped[list] = mapped_column(JSON, default=list)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSON)
+    attachment_versions: Mapped[list[dict[str, str] | str]] = mapped_column(JSON, default=list)
     idempotency_key: Mapped[str] = mapped_column(String, unique=True)
     status: Mapped[str] = mapped_column(String, default="pending")
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -249,6 +255,7 @@ class FollowupJob(Base, Timestamped):
     timezone: Mapped[str] = mapped_column(String, default="Asia/Kolkata")
     deadline_kind: Mapped[str] = mapped_column(String, default="user_configured_reminder")
     status: Mapped[str] = mapped_column(String, default="scheduled", index=True)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, default=0)
     max_retries: Mapped[int] = mapped_column(Integer, default=3)
     idempotency_key: Mapped[str] = mapped_column(String, unique=True)

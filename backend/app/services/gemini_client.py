@@ -33,24 +33,33 @@ def is_gemini_configured() -> bool:
     return bool(settings.gemini_api_key and settings.gemini_api_key.strip())
 
 
-def get_client() -> genai.Client:
+def get_client(http_options: types.HttpOptions | None = None) -> genai.Client:
     if not is_gemini_configured():
         raise RuntimeError("GEMINI_API_KEY is not configured")
-    return genai.Client(api_key=settings.gemini_api_key.strip())
+    return genai.Client(api_key=settings.gemini_api_key.strip(), http_options=http_options)
 
 
-def ocr_image_with_gemini(image_bytes: bytes, mime_type: str, filename: str = "") -> str:
+def ocr_image_with_gemini(
+    image_bytes: bytes,
+    mime_type: str,
+    filename: str = "",
+    timeout_seconds: float = 10.0,
+) -> str:
     """Use Gemini multimodal to transcribe text from an image or scanned PDF page."""
     if not is_gemini_configured():
         return f"[Demo fallback: GEMINI_API_KEY not set — cannot run OCR on {filename}]"
-    client = get_client()
+    client = get_client(
+        types.HttpOptions(
+            timeout=int(timeout_seconds * 1000),
+            retry_options=types.HttpRetryOptions(attempts=1),
+        )
+    )
     prompt = (
         "Transcribe all visible text from this consumer document (invoice, bill, warranty card, "
         "service report, or chat screenshot) accurately. Preserve dates, amounts, serial numbers, "
         "model names, and clause numbers. Do not invent any text that is not visible."
     )
-    resp = generate_with_retry(
-        client,
+    resp = client.models.generate_content(
         model=MODEL_NAME,
         contents=[
             types.Part.from_bytes(data=image_bytes, mime_type=mime_type),

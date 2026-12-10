@@ -122,7 +122,7 @@ export default function Landing() {
         <div className="grid gap-4 md:grid-cols-3">
           {[[FileSearch, "1 · Upload", "Add the invoice, warranty, support chats, service reports and photos."],
             [Workflow, "2 · Investigate", "The agent extracts facts, finds policy clauses, flags missing evidence and contradictions, and re-plans when new evidence arrives."],
-            [ShieldCheck, "3 · Resolve", "Review a verified complaint letter, follow-up and escalation draft. Nothing is sent without your approval."]].map(([Icon, t, d], i) => {
+            [ShieldCheck, "3 · Resolve", "Review a complaint letter, follow-up and escalation draft. ClaimPilot prepares it; you submit it through the seller's channel."]].map(([Icon, t, d], i) => {
             const I = Icon as typeof FileSearch;
             return (
               <Reveal key={String(t)} delay={i * 0.08}>

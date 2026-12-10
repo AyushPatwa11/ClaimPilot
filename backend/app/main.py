@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from . import models  # noqa: F401  (register tables)
 from .config import settings
 from .db import Base, SessionLocal, engine, get_db
+from .middleware import MULTIPART_OVERHEAD_BYTES, UploadRequestBodyLimitMiddleware
 from .routers import auth, cases, documents, workflow
 from .services.auth import ensure_profile, get_current_user
 from .services.followup_worker import process_due_followup_jobs
@@ -25,7 +26,6 @@ async def _followup_loop():
             with SessionLocal() as db:
                 processed = process_due_followup_jobs(db)
                 if processed:
-                    db.commit()
                     log.info("Processed %d due follow-up job(s)", processed)
         except Exception:
             log.exception("Follow-up worker loop error")
@@ -73,12 +73,24 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="ClaimPilot API", version="0.2.0", lifespan=lifespan)
+
 app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.origins,
-    allow_methods=["GET", "POST", "PATCH", "DELETE"],
-    allow_headers=["*"],
+    UploadRequestBodyLimitMiddleware,
+    max_body_bytes=settings.max_upload_bytes + MULTIPART_OVERHEAD_BYTES,
 )
+
+
+def install_cors_middleware(application: FastAPI, origins: list[str] | None = None) -> None:
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.origins if origins is None else origins,
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+        allow_credentials=False,
+    )
+
+
+install_cors_middleware(app)
 app.include_router(auth.router)
 app.include_router(cases.router)
 app.include_router(documents.router)

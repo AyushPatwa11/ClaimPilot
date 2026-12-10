@@ -61,7 +61,7 @@ export default function AuthPage() {
             type="password"
             autoComplete={registering ? "new-password" : "current-password"}
             required
-            minLength={registering ? 6 : 1}
+            minLength={registering ? 12 : 1}
             maxLength={200}
             className="input mt-1"
           />

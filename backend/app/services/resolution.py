@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models import Action, Case, CaseQuestion, Contradiction, Document, Evidence, PolicyClause
+from .document_visibility import clean_evidence_filter, clean_policy_clause_filter
 from .gemini_client import MODEL_NAME, get_client, is_gemini_configured
 from .readiness import compute_readiness
 
@@ -35,9 +36,18 @@ def _upsert_action(db: Session, case_id: str, kind: str, title: str, content: st
 
 def generate_resolution_package(db: Session, case: Case) -> dict[str, Any]:
     """Generate the structured resolution package from actual persisted case state."""
-    docs = db.scalars(select(Document).where(Document.case_id == case.id)).all()
-    ev = db.scalars(select(Evidence).where(Evidence.case_id == case.id)).all()
-    clauses = db.scalars(select(PolicyClause).where(PolicyClause.case_id == case.id)).all()
+    docs = db.scalars(
+        select(Document).where(Document.case_id == case.id, Document.scan_status == "clean")
+    ).all()
+    ev = db.scalars(
+        select(Evidence).where(Evidence.case_id == case.id, clean_evidence_filter(case.id))
+    ).all()
+    clauses = db.scalars(
+        select(PolicyClause).where(
+            PolicyClause.case_id == case.id,
+            clean_policy_clause_filter(case.id),
+        )
+    ).all()
     questions = db.scalars(select(CaseQuestion).where(CaseQuestion.case_id == case.id)).all()
     contradictions = db.scalars(select(Contradiction).where(Contradiction.case_id == case.id)).all()
     readiness = compute_readiness(db, case)
@@ -145,9 +155,18 @@ Return valid JSON with these exact string fields:
 
 def verify_resolution_package(db: Session, case: Case) -> dict[str, Any]:
     """Verify package completeness, citations, and open blockers before PDF export."""
-    docs = db.scalars(select(Document).where(Document.case_id == case.id)).all()
-    ev = db.scalars(select(Evidence).where(Evidence.case_id == case.id)).all()
-    clauses = db.scalars(select(PolicyClause).where(PolicyClause.case_id == case.id)).all()
+    docs = db.scalars(
+        select(Document).where(Document.case_id == case.id, Document.scan_status == "clean")
+    ).all()
+    ev = db.scalars(
+        select(Evidence).where(Evidence.case_id == case.id, clean_evidence_filter(case.id))
+    ).all()
+    clauses = db.scalars(
+        select(PolicyClause).where(
+            PolicyClause.case_id == case.id,
+            clean_policy_clause_filter(case.id),
+        )
+    ).all()
     questions = db.scalars(select(CaseQuestion).where(CaseQuestion.case_id == case.id)).all()
     contradictions = db.scalars(select(Contradiction).where(Contradiction.case_id == case.id)).all()
     actions = db.scalars(select(Action).where(Action.case_id == case.id)).all()
@@ -212,9 +231,18 @@ def export_case_pdf(db: Session, case: Case) -> Path:
         generate_resolution_package(db, case)
         actions = db.scalars(select(Action).where(Action.case_id == case.id)).all()
 
-    docs = db.scalars(select(Document).where(Document.case_id == case.id)).all()
-    ev = db.scalars(select(Evidence).where(Evidence.case_id == case.id)).all()
-    clauses = db.scalars(select(PolicyClause).where(PolicyClause.case_id == case.id)).all()
+    docs = db.scalars(
+        select(Document).where(Document.case_id == case.id, Document.scan_status == "clean")
+    ).all()
+    ev = db.scalars(
+        select(Evidence).where(Evidence.case_id == case.id, clean_evidence_filter(case.id))
+    ).all()
+    clauses = db.scalars(
+        select(PolicyClause).where(
+            PolicyClause.case_id == case.id,
+            clean_policy_clause_filter(case.id),
+        )
+    ).all()
     readiness = compute_readiness(db, case)
 
     root = Path(settings.upload_dir).resolve() / case.id
